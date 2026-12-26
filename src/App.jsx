@@ -4,6 +4,9 @@ import AppLayout from './layouts/AppLayout';
 import Dashboard from './pages/Dashboard';
 import MonthlyPlanner from './pages/MonthlyPlanner';
 import FuturePlanner from './pages/FuturePlanner';
+import Splitwise from './pages/Splitwise';
+import EventPlanner from './pages/EventPlanner';
+import SharedReport from './pages/SharedReport';
 import AddExpense from './pages/AddExpense';
 import EditExpense from './pages/EditExpense';
 import ExpensesList from './pages/ExpensesList';
@@ -18,10 +21,13 @@ function App() {
         <Router>
             <AppProvider>
                 <Routes>
+                    <Route path="/shared/:token" element={<SharedReport />} />
                     <Route element={<AppLayout />}>
                         <Route path="/" element={<Dashboard />} />
                         <Route path="/planner" element={<MonthlyPlanner />} />
                         <Route path="/future" element={<FuturePlanner />} />
+                        <Route path="/splits" element={<Splitwise />} />
+                        <Route path="/events" element={<EventPlanner />} />
                         <Route path="/add" element={<AddExpense />} />
                         <Route path="/edit/:id" element={<EditExpense />} />
                         <Route path="/expenses" element={<ExpensesList />} />

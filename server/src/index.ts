@@ -7,8 +7,12 @@ const config = loadConfig();
 const db = createDatabase(config.dbPath);
 const demoDb = createDatabase(config.demoDbPath);
 const authDb = createDatabase(config.authDbPath);
+const collabDb = createDatabase(config.collabDbPath);
+const collabDemoDb = createDatabase(config.collabDemoDbPath);
 const { app, closeUserWorkspaces } = createApp(db, config, demoDb, {
     authDb,
+    collabDb,
+    collabDemoDb,
     guestDemoDefault: true,
 });
 
@@ -19,6 +23,7 @@ const server = app.listen(config.port, () => {
         dbPath: config.dbPath,
         demoDbPath: config.demoDbPath,
         authDbPath: config.authDbPath,
+        collabDbPath: config.collabDbPath,
         usersDbDir: config.usersDbDir,
     });
 });
@@ -27,7 +32,7 @@ function shutdown(signal: string) {
     logger.info('Shutting down gracefully', { signal });
     server.close(() => {
         closeUserWorkspaces();
-        for (const handle of [db, demoDb, authDb]) {
+        for (const handle of [db, demoDb, authDb, collabDb, collabDemoDb]) {
             try {
                 handle.close();
             } catch (err) {

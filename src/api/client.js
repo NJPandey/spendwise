@@ -161,6 +161,70 @@ const restApi = {
         resetAll: () => request('/backup/reset', { method: 'POST' }),
         seedDemo: () => request('/backup/seed-demo', { method: 'POST' }),
     },
+
+    splits: {
+        listGroups: () => request('/splits/groups'),
+        getGroup: (id) => request(`/splits/groups/${encodeURIComponent(id)}`),
+        createGroup: (data) => request('/splits/groups', { method: 'POST', body: JSON.stringify(data) }),
+        deleteGroup: (id) => request(`/splits/groups/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+        addMember: (groupId, data) => request(`/splits/groups/${encodeURIComponent(groupId)}/members`, { method: 'POST', body: JSON.stringify(data) }),
+        addExpense: (groupId, data) => request(`/splits/groups/${encodeURIComponent(groupId)}/expenses`, { method: 'POST', body: JSON.stringify(data) }),
+        deleteExpense: (groupId, expId) => request(`/splits/groups/${encodeURIComponent(groupId)}/expenses/${encodeURIComponent(expId)}`, { method: 'DELETE' }),
+        verifyShare: (expId, shareId, data) =>
+            request(`/splits/expenses/${encodeURIComponent(expId)}/shares/${encodeURIComponent(shareId)}/verify`, {
+                method: 'POST',
+                body: JSON.stringify(data),
+            }),
+        recordSettlement: (groupId, data) => request(`/splits/groups/${encodeURIComponent(groupId)}/settlements`, { method: 'POST', body: JSON.stringify(data) }),
+        settlePreview: (groupIds, expenseIds) =>
+            request('/splits/settle-preview', { method: 'POST', body: JSON.stringify({ groupIds, expenseIds }) }),
+    },
+
+    events: {
+        templates: () => request('/events/templates'),
+        list: () => request('/events'),
+        get: (id) => request(`/events/${encodeURIComponent(id)}`),
+        create: (data) => request('/events', { method: 'POST', body: JSON.stringify(data) }),
+        remove: (id) => request(`/events/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+        addBudgetItem: (eventId, data) => request(`/events/${encodeURIComponent(eventId)}/budget`, { method: 'POST', body: JSON.stringify(data) }),
+        updateBudgetItem: (eventId, itemId, data) =>
+            request(`/events/${encodeURIComponent(eventId)}/budget/${encodeURIComponent(itemId)}`, {
+                method: 'PATCH',
+                body: JSON.stringify(data),
+            }),
+        deleteBudgetItem: (eventId, itemId) =>
+            request(`/events/${encodeURIComponent(eventId)}/budget/${encodeURIComponent(itemId)}`, { method: 'DELETE' }),
+        addGuest: (eventId, data) => request(`/events/${encodeURIComponent(eventId)}/guests`, { method: 'POST', body: JSON.stringify(data) }),
+        updateGuestRsvp: (eventId, guestId, rsvpStatus) =>
+            request(`/events/${encodeURIComponent(eventId)}/guests/${encodeURIComponent(guestId)}`, {
+                method: 'PATCH',
+                body: JSON.stringify({ rsvpStatus }),
+            }),
+        deleteGuest: (eventId, guestId) =>
+            request(`/events/${encodeURIComponent(eventId)}/guests/${encodeURIComponent(guestId)}`, { method: 'DELETE' }),
+        addTask: (eventId, data) => request(`/events/${encodeURIComponent(eventId)}/tasks`, { method: 'POST', body: JSON.stringify(data) }),
+        toggleTask: (eventId, taskId, completed) =>
+            request(`/events/${encodeURIComponent(eventId)}/tasks/${encodeURIComponent(taskId)}`, {
+                method: 'PATCH',
+                body: JSON.stringify({ completed }),
+            }),
+        deleteTask: (eventId, taskId) =>
+            request(`/events/${encodeURIComponent(eventId)}/tasks/${encodeURIComponent(taskId)}`, { method: 'DELETE' }),
+        syncSplitwise: (eventId) => request(`/events/${encodeURIComponent(eventId)}/sync-splitwise`, { method: 'POST' }),
+    },
+
+    collabNotifications: {
+        list: () => request('/notifications/collab'),
+        markRead: (id) => request(`/notifications/collab/${encodeURIComponent(id)}/read`, { method: 'POST' }),
+        markAllRead: () => request('/notifications/collab/read-all', { method: 'POST' }),
+    },
+
+    reports: {
+        listShared: () => request('/reports/shared'),
+        share: (data) => request('/reports/share', { method: 'POST', body: JSON.stringify(data) }),
+        getPublic: (token) => request(`/reports/public/${encodeURIComponent(token)}`),
+        revoke: (token) => request(`/reports/shared/${encodeURIComponent(token)}`, { method: 'DELETE' }),
+    },
 };
 
 export const api = IS_DEMO_MODE ? localApi : restApi;

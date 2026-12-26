@@ -35,6 +35,8 @@ import { createBackupRouter } from './modules/backup/backup.routes.js';
 import { AuthRepository } from './modules/auth/auth.repository.js';
 import { AuthService } from './modules/auth/auth.service.js';
 import { createAuthRouter, extractSessionToken } from './modules/auth/auth.routes.js';
+import { CollabService, GUEST_ACTOR } from './modules/collab/collab.service.js';
+import { createCollabRouter } from './modules/collab/collab.routes.js';
 
 export interface WorkspaceServices {
     categories: CategoriesService;
@@ -121,6 +123,8 @@ function buildWorkspace(db: AppDatabase, mode: 'live' | 'demo' | 'user'): Worksp
 
 export interface CreateAppOptions {
     authDb?: AppDatabase | null;
+    collabDb?: AppDatabase | null;
+    collabDemoDb?: AppDatabase | null;
     /** When true, unauthenticated requests route to the seeded Test Data walkthrough sandbox. */
     guestDemoDefault?: boolean;
 }
@@ -130,7 +134,10 @@ export interface AppContext {
     db: AppDatabase;
     demoDb: AppDatabase | null;
     authDb: AppDatabase | null;
+    collabDb: AppDatabase | null;
+    collabDemoDb: AppDatabase | null;
     authService: AuthService | null;
+    collabService: CollabService | null;
     services: WorkspaceServices;
     closeUserWorkspaces: () => void;
 }
@@ -248,6 +255,20 @@ export function createApp(
     );
     app.use(express.json({ limit: config.jsonBodyLimit }));
 
+    const collabDb = options.collabDb ?? null;
+    const collabDemoDb = options.collabDemoDb ?? null;
+    const collabService = collabDb ? new CollabService(collabDb) : null;
+    const collabDemoService = collabDemoDb ? new CollabService(collabDemoDb) : null;
+    let collabDemoReady = false;
+    const ensureCollabDemo = () => {
+        if (!collabDemoService) return null;
+        if (!collabDemoReady) {
+            collabDemoReady = true;
+            collabDemoService.seedDemo();
+        }
+        return collabDemoService;
+    };
+
     // Central authentication & session management endpoints
     if (authService) {
         app.use(
@@ -257,6 +278,38 @@ export function createApp(
                 enableRateLimit: config.env !== 'test',
             }),
         );
+    }
+
+    // Collaborative Splitwise, Event Planner, Broadcast Notifications & Shareable Reports
+    if (collabService || collabDemoService) {
+        const collabRouter = createCollabRouter(
+            (req) => {
+                const sessionCtx = authService ? authService.authenticateToken(extractSessionToken(req)) : null;
+                if (sessionCtx && collabService) {
+                    return {
+                        service: collabService,
+                        actor: {
+                            email: sessionCtx.user.email,
+                            name: sessionCtx.user.name,
+                            isGuestDemo: false,
+                        },
+                    };
+                }
+                const demo = ensureCollabDemo();
+                if (demo && (options.guestDemoDefault || !collabService)) {
+                    return { service: demo, actor: GUEST_ACTOR };
+                }
+                return { service: collabService!, actor: GUEST_ACTOR };
+            },
+            () => {
+                const list: CollabService[] = [];
+                if (collabService) list.push(collabService);
+                const demo = ensureCollabDemo();
+                if (demo) list.push(demo);
+                return list;
+            },
+        );
+        app.use('/api/v1', collabRouter);
     }
 
     // Tenant routing middleware:
@@ -304,7 +357,10 @@ export function createApp(
         db,
         demoDb: demoBundle?.db ?? null,
         authDb,
+        collabDb,
+        collabDemoDb,
         authService,
+        collabService,
         services: live.services,
         closeUserWorkspaces,
     };

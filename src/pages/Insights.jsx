@@ -6,6 +6,7 @@ import {
     CheckCircle2,
     ChevronDown,
     ChevronRight,
+    Share2,
     Sliders,
     Sparkles,
 } from 'lucide-react';
@@ -19,10 +20,12 @@ import {
     ResponsiveContainer,
 } from 'recharts';
 import Card from '../components/ui/Card';
+import Button from '../components/ui/Button';
 import Breadcrumbs from '../components/ui/Breadcrumbs';
 import LiquidProgress from '../components/ui/LiquidProgress';
 import MonthSelector from '../components/MonthSelector';
 import CategoryBadge from '../components/CategoryBadge';
+import ShareReportModal from '../components/ShareReportModal';
 import { useApp } from '../contexts/useApp';
 import { api } from '../api/client';
 import { getCurrentMonthKey } from '../utils/format';
@@ -34,6 +37,7 @@ const Insights = () => {
     const [report, setReport] = useState(null);
     const [loading, setLoading] = useState(true);
     const [showSim, setShowSim] = useState(true);
+    const [showShare, setShowShare] = useState(false);
     const [cutPcts, setCutPcts] = useState({});
 
     const loadReport = useCallback(async () => {
@@ -94,7 +98,13 @@ const Insights = () => {
                         Actionable ways to save more and stay balanced.
                     </p>
                 </div>
-                <MonthSelector value={monthKey} onChange={setMonthKey} className="self-start sm:self-auto" />
+                <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+                    <Button pill variant="outline" size="sm" onClick={() => setShowShare(true)}>
+                        <Share2 className="w-3.5 h-3.5" />
+                        Share Report
+                    </Button>
+                    <MonthSelector value={monthKey} onChange={setMonthKey} />
+                </div>
             </div>
 
             {/* Health Ring + 50/30/20 Liquid Split */}
@@ -322,6 +332,25 @@ const Insights = () => {
                     )}
                 </Card>
             </div>
+
+            <ShareReportModal
+                open={showShare}
+                onClose={() => setShowShare(false)}
+                reportType="monthly_expense"
+                title={`Monthly Expense Report (${monthKey})`}
+                subtitle={`Health Score ${report.healthScore}/100`}
+                payload={{
+                    monthKey,
+                    healthScore: report.healthScore,
+                    totalSpent: (report.trimmableCategories || []).reduce((s, c) => s + Number(c.actual || 0), 0),
+                    categories: (report.trimmableCategories || []).map((c) => ({ name: c.categoryName || c.name || c.categoryId, actual: c.actual })),
+                }}
+                excelRows={(report.trimmableCategories || []).map((c) => ({
+                    Category: c.categoryName || c.name || c.categoryId,
+                    Actual: c.actual,
+                }))}
+                excelSheetName="Monthly Report"
+            />
         </div>
     );
 };

@@ -623,3 +623,33 @@ export async function exportExpensesToXlsx({ expenses = [], filename = null, inc
     await writeXlsxFile(sheets).toFile(outName);
     return { filename: outName, count: expenses.length, totalAmount };
 }
+
+/**
+ * Exports any array of flat objects (e.g., Splitwise expenses, Event budgets, Monthly report) to .xlsx.
+ */
+export async function exportRowsToExcel({ rows = [], filename = 'report.xlsx', sheetName = 'Report' }) {
+    if (!rows.length) return { filename, count: 0 };
+    const headers = Object.keys(rows[0]);
+    const headerStyle = { fontWeight: 'bold', backgroundColor: '#0F172A', color: '#FFFFFF', align: 'left' };
+    const data = [
+        headers.map((h) => ({ value: safeText(h), ...headerStyle })),
+        ...rows.map((r) =>
+            headers.map((h) => {
+                const v = r[h];
+                if (typeof v === 'number' && Number.isFinite(v)) {
+                    return { type: Number, value: Math.round(v * 100) / 100, format: '#,##0.00' };
+                }
+                return { type: String, value: safeText(v ?? '') };
+            }),
+        ),
+    ];
+    await writeXlsxFile([
+        {
+            sheet: sheetName.slice(0, 31),
+            data,
+            columns: headers.map(() => ({ width: 18 })),
+            stickyRowsCount: 1,
+        },
+    ]).toFile(filename);
+    return { filename, count: rows.length };
+}
