@@ -3,6 +3,7 @@ import { AppProvider } from './contexts/AppContext';
 import AppLayout from './layouts/AppLayout';
 import Dashboard from './pages/Dashboard';
 import MonthlyPlanner from './pages/MonthlyPlanner';
+import FuturePlanner from './pages/FuturePlanner';
 import AddExpense from './pages/AddExpense';
 import EditExpense from './pages/EditExpense';
 import ExpensesList from './pages/ExpensesList';
@@ -20,6 +21,7 @@ function App() {
                     <Route element={<AppLayout />}>
                         <Route path="/" element={<Dashboard />} />
                         <Route path="/planner" element={<MonthlyPlanner />} />
+                        <Route path="/future" element={<FuturePlanner />} />
                         <Route path="/add" element={<AddExpense />} />
                         <Route path="/edit/:id" element={<EditExpense />} />
                         <Route path="/expenses" element={<ExpensesList />} />

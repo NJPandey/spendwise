@@ -1,7 +1,10 @@
-import { localApi } from './localAdapter';
+import { getLocalDataMode, localApi, setLocalDataMode } from './localAdapter';
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || '/api/v1';
 const IS_DEMO_MODE = import.meta.env.VITE_DEMO_MODE === 'true';
+
+export const getDataMode = () => getLocalDataMode();
+export const setDataMode = (mode) => setLocalDataMode(mode);
 
 export class ApiError extends Error {
     constructor(message, status, code, details) {
@@ -14,8 +17,10 @@ export class ApiError extends Error {
 }
 
 async function request(path, options = {}) {
+    const mode = getLocalDataMode();
     const res = await fetch(`${API_BASE}${path}`, {
         headers: {
+            'X-SpendWise-Mode': mode,
             ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
             ...options.headers,
         },
@@ -70,7 +75,19 @@ const restApi = {
         create: (data) => request('/expenses', { method: 'POST', body: JSON.stringify(data) }),
         update: (id, data) => request(`/expenses/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(data) }),
         remove: (id) => request(`/expenses/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-        exportCsvUrl: (params) => `${API_BASE}/expenses/export/csv${toQueryString(params)}`,
+        importBulk: (payload) => request('/expenses/import/bulk', { method: 'POST', body: JSON.stringify(payload) }),
+        exportRows: async (params = {}) => {
+            const all = [];
+            let page = 1;
+            while (page <= 50) {
+                const res = await request(`/expenses${toQueryString({ ...params, page, limit: 200 })}`);
+                all.push(...(res.data || []));
+                if (!res.meta?.hasNext) break;
+                page++;
+            }
+            return { data: all };
+        },
+        exportCsvUrl: (params) => `${API_BASE}/expenses/export/csv${toQueryString({ ...params, workspace: getLocalDataMode() })}`,
     },
 
     plans: {
@@ -92,6 +109,16 @@ const restApi = {
             }),
         removeItem: (monthKey, itemId) =>
             request(`/plans/${encodeURIComponent(monthKey)}/items/${encodeURIComponent(itemId)}`, { method: 'DELETE' }),
+    },
+
+    future: {
+        forecast: () => request('/future/forecast'),
+        list: (params) => request(`/future${toQueryString(params)}`),
+        create: (data) => request('/future', { method: 'POST', body: JSON.stringify(data) }),
+        update: (id, data) => request(`/future/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(data) }),
+        convert: (id, data = {}) => request(`/future/${encodeURIComponent(id)}/convert`, { method: 'POST', body: JSON.stringify(data) }),
+        copyToBudget: (data) => request('/future/copy-to-budget', { method: 'POST', body: JSON.stringify(data) }),
+        remove: (id) => request(`/future/${encodeURIComponent(id)}`, { method: 'DELETE' }),
     },
 
     recurring: {

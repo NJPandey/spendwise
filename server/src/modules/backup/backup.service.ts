@@ -1,10 +1,11 @@
 import crypto from 'node:crypto';
 import type { AppDatabase } from '../../db/connection.js';
 import { seedDatabase } from '../../db/seed.js';
-import { clampDayToMonth, getCurrentMonthKey, shiftMonthKey } from '../../shared/date.js';
+import { clampDayToMonth, getCurrentMonthKey, getTodayKey, shiftMonthKey } from '../../shared/date.js';
 import { normalizeCategoryId, type PaymentMode } from '../../shared/types.js';
 import type { CategoriesRepository } from '../categories/categories.repository.js';
 import type { ExpensesRepository } from '../expenses/expenses.repository.js';
+import type { FutureRepository } from '../future/future.repository.js';
 import type { PlansRepository } from '../plans/plans.repository.js';
 import type { RecurringRepository } from '../recurring/recurring.repository.js';
 import type { SettingsRepository } from '../settings/settings.repository.js';
@@ -20,6 +21,7 @@ export class BackupService {
         private readonly plansRepo: PlansRepository,
         private readonly recurringRepo: RecurringRepository,
         private readonly settingsRepo: SettingsRepository,
+        private readonly futureRepo?: FutureRepository,
     ) {}
 
     getStats() {
@@ -28,6 +30,7 @@ export class BackupService {
         const customCategories = categories.filter((c) => !c.isSystem).length;
         const plansRaw = this.plansRepo.findAllPlansRaw();
         const recurring = this.recurringRepo.findAll().length;
+        const futureExpenses = this.futureRepo ? this.futureRepo.countAll() : 0;
 
         return {
             expenses,
@@ -36,6 +39,7 @@ export class BackupService {
             monthlyPlans: plansRaw.headers.length,
             plannedItems: plansRaw.items.length,
             recurringItems: recurring,
+            futureExpenses,
         };
     }
 
@@ -110,6 +114,24 @@ export class BackupService {
             isActive: r.isActive,
         }));
 
+        const futureExpenses = this.futureRepo
+            ? this.futureRepo.findAllRaw().map((f) => ({
+                  id: f.id,
+                  title: f.title,
+                  amount: f.amount,
+                  category: f.categoryId,
+                  horizon: f.horizon,
+                  plannedDate: f.plannedDate,
+                  endDate: f.endDate,
+                  paymentMode: f.paymentMode,
+                  priority: f.priority,
+                  status: f.status,
+                  isRecurring: f.isRecurring,
+                  linkedExpenseId: f.linkedExpenseId,
+                  notes: f.notes,
+              }))
+            : [];
+
         return {
             version: 2 as const,
             exportedAt: new Date().toISOString(),
@@ -117,6 +139,7 @@ export class BackupService {
             expenses,
             monthlyPlans,
             recurringItems,
+            futureExpenses,
             settings: this.settingsRepo.get(),
         };
     }
@@ -137,6 +160,7 @@ export class BackupService {
 
         return this.db.transaction(() => {
             if (!isLegacy) {
+                this.db.exec('DELETE FROM future_expenses;');
                 this.db.exec('DELETE FROM planned_items;');
                 this.db.exec('DELETE FROM category_budgets;');
                 this.db.exec('DELETE FROM monthly_plans;');
@@ -230,6 +254,28 @@ export class BackupService {
                     importedRecurring++;
                 }
 
+                if (this.futureRepo && payload.futureExpenses) {
+                    for (const f of payload.futureExpenses) {
+                        this.futureRepo.insert({
+                            id: f.id,
+                            title: f.title,
+                            amount: f.amount,
+                            categoryId: resolveCategory(f.category),
+                            horizon: f.horizon ?? 'month',
+                            plannedDate: f.plannedDate,
+                            endDate: f.endDate ?? null,
+                            paymentMode: resolveMode(f.paymentMode),
+                            priority: f.priority ?? 'normal',
+                            status: f.status ?? 'planned',
+                            isRecurring: f.isRecurring ?? false,
+                            linkedExpenseId: f.linkedExpenseId ?? null,
+                            notes: f.notes ?? '',
+                            createdAt: now,
+                            updatedAt: now,
+                        });
+                    }
+                }
+
                 if (payload.settings) {
                     const entries: Record<string, string> = {};
                     if (payload.settings.currency) entries.currency = payload.settings.currency;
@@ -256,6 +302,7 @@ export class BackupService {
 
     resetAll() {
         this.db.transaction(() => {
+            this.db.exec('DELETE FROM future_expenses;');
             this.db.exec('DELETE FROM planned_items;');
             this.db.exec('DELETE FROM category_budgets;');
             this.db.exec('DELETE FROM monthly_plans;');
@@ -280,6 +327,7 @@ export class BackupService {
 
         return this.db.transaction(() => {
             // Reset first so demo seed is always crisp and repeatable
+            this.db.exec('DELETE FROM future_expenses;');
             this.db.exec('DELETE FROM planned_items;');
             this.db.exec('DELETE FROM category_budgets;');
             this.db.exec('DELETE FROM monthly_plans;');
@@ -425,6 +473,47 @@ export class BackupService {
                     createdAt: iso,
                     updatedAt: iso,
                 });
+            }
+
+            if (this.futureRepo) {
+                const addDaysKey = (days: number) => {
+                    const dt = new Date(now.getTime());
+                    dt.setDate(dt.getDate() + days);
+                    return getTodayKey(dt);
+                };
+                const nextM1 = shiftMonthKey(curMonth, 1);
+                const nextM2 = shiftMonthKey(curMonth, 2);
+                const nextM4 = shiftMonthKey(curMonth, 4);
+                const futureSeeds: Array<[string, number, string, 'day' | 'week' | 'month' | 'year', string, PaymentMode, 'essential' | 'normal' | 'optional', boolean, string]> = [
+                    ['Fresh Groceries Restock', 1800, 'groceries', 'day', addDaysKey(1), 'upi', 'essential', false, 'Weekly veggies & milk'],
+                    ['Dentist Routine Checkup', 1200, 'healthcare', 'day', addDaysKey(3), 'card', 'essential', false, 'Evening slot'],
+                    ['Weekend Dinner with Friends', 2400, 'dining', 'week', addDaysKey(5), 'card', 'optional', false, 'Birthday meetup'],
+                    ['Car Fuel & Wash', 2600, 'transport', 'week', addDaysKey(10), 'wallet', 'normal', false, 'Highway trip prep'],
+                    ['Home Maintenance & Filters', 3500, 'housing', 'month', `${nextM1}-08`, 'upi', 'normal', false, 'Water purifier service'],
+                    ['Annual Health Checkup Pack', 4999, 'healthcare', 'month', `${nextM2}-12`, 'card', 'essential', false, 'Preventive labs'],
+                    ['Goa Long Weekend Trip', 22000, 'travel', 'month', `${nextM4}-18`, 'card', 'optional', false, 'Flights + homestay'],
+                    ['Annual Term & Vehicle Insurance', 18500, 'insurance', 'year', clampDayToMonth(shiftMonthKey(curMonth, 6), 15), 'netbanking', 'essential', true, 'Yearly renewal'],
+                    ['Laptop Upgrade Fund', 45000, 'shopping', 'year', clampDayToMonth(shiftMonthKey(curMonth, 9), 20), 'card', 'optional', false, 'Planned annual purchase'],
+                ];
+                for (const [title, amount, categoryId, horizon, plannedDate, paymentMode, priority, isRecurring, notes] of futureSeeds) {
+                    this.futureRepo.insert({
+                        id: crypto.randomUUID(),
+                        title,
+                        amount,
+                        categoryId,
+                        horizon,
+                        plannedDate,
+                        endDate: null,
+                        paymentMode,
+                        priority,
+                        status: 'planned',
+                        isRecurring,
+                        linkedExpenseId: null,
+                        notes,
+                        createdAt: iso,
+                        updatedAt: iso,
+                    });
+                }
             }
 
             return { seeded: true, stats: this.getStats() };

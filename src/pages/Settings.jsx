@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Download, Upload, Trash2, Plus, DatabaseZap } from 'lucide-react';
+import { Download, Upload, Trash2, Plus, DatabaseZap, FileSpreadsheet, Database, FlaskConical } from 'lucide-react';
 import Button from '../components/ui/Button';
 import Card from '../components/ui/Card';
 import Input from '../components/ui/Input';
@@ -9,8 +9,10 @@ import Toggle from '../components/ui/Toggle';
 import Breadcrumbs from '../components/ui/Breadcrumbs';
 import SegmentedControl from '../components/ui/SegmentedControl';
 import CategoryBadge from '../components/CategoryBadge';
+import { ExcelImportModal } from '../components/ExcelImportModal';
 import { useApp } from '../contexts/useApp';
 import { api } from '../api/client';
+import { exportExpensesToXlsx } from '../utils/excel';
 import { COLOR_OPTIONS, CURRENCIES, ICON_OPTIONS, PAYMENT_MODES } from '../utils/constants';
 import { getTodayKey } from '../utils/format';
 
@@ -29,6 +31,9 @@ const Settings = () => {
         groupedSelectOptions,
         recurringItems,
         settings,
+        dataMode,
+        isDemoMode,
+        switchDataMode,
         updateSettings,
         toggleTheme,
         refreshCategories,
@@ -50,6 +55,10 @@ const Settings = () => {
     }
     const fileInputRef = useRef(null);
     const [stats, setStats] = useState(null);
+    const [showExcelModal, setShowExcelModal] = useState(false);
+    const [exportFrom, setExportFrom] = useState('');
+    const [exportTo, setExportTo] = useState('');
+    const [exportingXlsx, setExportingXlsx] = useState(false);
 
     const [prefDraft, setPrefDraft] = useState(null);
     const prefForm = prefDraft ?? {
@@ -147,13 +156,37 @@ const Settings = () => {
     };
 
     const handleSeedDemo = async () => {
-        if (!window.confirm('Replace current data with a realistic sample month to preview charts, wallets & alerts?')) return;
+        if (!window.confirm('Switch to Test Data sandbox and refresh its sample month? Your Live Data stays untouched.')) return;
         try {
+            await switchDataMode('demo');
             await api.backup.seedDemo();
             await reloadAll();
-            notify('Sample month loaded!');
+            notify('Test Data sandbox refreshed!');
         } catch (err) {
             notify(err.message || 'Failed to seed demo', 'error');
+        }
+    };
+
+    const handleExportExcel = async () => {
+        try {
+            setExportingXlsx(true);
+            const res = await api.expenses.exportRows({ from: exportFrom, to: exportTo });
+            const rows = res.data || [];
+            if (rows.length === 0) {
+                notify('No matching expenses to export.', 'info');
+                return;
+            }
+            const tag = exportFrom && exportTo ? `${exportFrom}_to_${exportTo}` : getTodayKey();
+            await exportExpensesToXlsx({
+                expenses: rows,
+                filename: `spendwise_${dataMode}_${tag}.xlsx`,
+                includeSummaries: true,
+            });
+            notify(`Exported ${rows.length} row${rows.length === 1 ? '' : 's'} to Excel (.xlsx)!`);
+        } catch (err) {
+            notify(err.message || 'Excel export failed', 'error');
+        } finally {
+            setExportingXlsx(false);
         }
     };
 
@@ -476,7 +509,7 @@ const Settings = () => {
             {activeTab === 'data' && (
                 <Card className="overflow-hidden divide-y divide-[var(--border-subtle)]">
                     {stats && (
-                        <div className="grid grid-cols-3 divide-x divide-[var(--border-subtle)] px-5 py-5 text-center">
+                        <div className="grid grid-cols-2 sm:grid-cols-4 divide-x divide-[var(--border-subtle)] px-5 py-5 text-center">
                             <div>
                                 <p className="text-xl font-bold text-t1 tabular-nums">{stats.expenses}</p>
                                 <p className="text-xs text-t3">Transactions</p>
@@ -486,27 +519,79 @@ const Settings = () => {
                                 <p className="text-xs text-t3">Monthly Plans</p>
                             </div>
                             <div>
+                                <p className="text-xl font-bold text-t1 tabular-nums">{stats.futureExpenses ?? 0}</p>
+                                <p className="text-xs text-t3">Future Plans</p>
+                            </div>
+                            <div>
                                 <p className="text-xl font-bold text-t1 tabular-nums">{stats.recurringItems}</p>
                                 <p className="text-xs text-t3">Recurring</p>
                             </div>
                         </div>
                     )}
 
-                    <div className="px-5 py-4 flex items-center justify-between gap-4">
+                    <div className="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div>
-                            <p className="text-sm font-semibold text-t1">Load Sample Month</p>
-                            <p className="text-xs text-t3">Preview SpendWise with realistic daily transactions, wallets & alerts.</p>
+                            <p className="text-sm font-semibold text-t1">Active Workspace Mode</p>
+                            <p className="text-xs text-t3">
+                                Live Data starts clean for real tracking. Test Data is a completely isolated sandbox.
+                            </p>
                         </div>
-                        <Button pill size="sm" variant="secondary" onClick={handleSeedDemo}>
-                            <DatabaseZap className="w-3.5 h-3.5" />
-                            Load Demo
+                        <SegmentedControl
+                            size="sm"
+                            value={dataMode}
+                            onChange={switchDataMode}
+                            options={[
+                                { value: 'live', label: 'Live Data', icon: Database },
+                                { value: 'demo', label: 'Test Data', icon: FlaskConical },
+                            ]}
+                        />
+                    </div>
+
+                    <div className="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div>
+                            <p className="text-sm font-semibold text-t1">Import from Excel / CSV</p>
+                            <p className="text-xs text-t3">Smart column mapping, custom rules, duplicate detection & Day/Week/Month/Year conversion.</p>
+                        </div>
+                        <Button pill size="sm" variant="secondary" onClick={() => setShowExcelModal(true)}>
+                            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-500" />
+                            Import Excel
                         </Button>
                     </div>
+
+                    <div className="px-5 py-4 space-y-3">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <div>
+                                <p className="text-sm font-semibold text-t1">Export Multi-Sheet Excel (.xlsx)</p>
+                                <p className="text-xs text-t3">Includes Transactions plus Category, Day, Week, Month & Year summary sheets.</p>
+                            </div>
+                            <Button pill size="sm" variant="outline" onClick={handleExportExcel} isLoading={exportingXlsx}>
+                                <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-500" />
+                                Export Excel
+                            </Button>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-w-md">
+                            <Input label="From (optional)" type="date" value={exportFrom} onChange={(e) => setExportFrom(e.target.value)} />
+                            <Input label="To (optional)" type="date" value={exportTo} onChange={(e) => setExportTo(e.target.value)} />
+                        </div>
+                    </div>
+
+                    {isDemoMode && (
+                        <div className="px-5 py-4 flex items-center justify-between gap-4">
+                            <div>
+                                <p className="text-sm font-semibold text-t1">Refresh Test Data</p>
+                                <p className="text-xs text-t3">Reset the isolated Test Data sandbox back to its curated sample dataset.</p>
+                            </div>
+                            <Button pill size="sm" variant="secondary" onClick={handleSeedDemo}>
+                                <DatabaseZap className="w-3.5 h-3.5" />
+                                Refresh Demo
+                            </Button>
+                        </div>
+                    )}
 
                     <div className="px-5 py-4 flex items-center justify-between gap-4">
                         <div>
                             <p className="text-sm font-semibold text-t1">Export Backup (JSON)</p>
-                            <p className="text-xs text-t3">Full snapshot of expenses, plans, recurring & categories.</p>
+                            <p className="text-xs text-t3">Full snapshot of expenses, plans, future plans, recurring & categories.</p>
                         </div>
                         <Button pill size="sm" variant="outline" onClick={handleExportJson}>
                             <Download className="w-3.5 h-3.5" />
@@ -517,7 +602,7 @@ const Settings = () => {
                     <div className="px-5 py-4 flex items-center justify-between gap-4">
                         <div>
                             <p className="text-sm font-semibold text-t1">Export CSV</p>
-                            <p className="text-xs text-t3">Ready for Excel or Google Sheets.</p>
+                            <p className="text-xs text-t3">Ready for Google Sheets or legacy tools.</p>
                         </div>
                         <a href={api.expenses.exportCsvUrl()} download>
                             <Button pill size="sm" variant="outline">
@@ -543,8 +628,8 @@ const Settings = () => {
 
                     <div className="px-5 py-4 flex items-center justify-between gap-4">
                         <div>
-                            <p className="text-sm font-semibold text-rose-500">Reset Database</p>
-                            <p className="text-xs text-t3">Removes all saved transactions, budgets & custom categories.</p>
+                            <p className="text-sm font-semibold text-rose-500">Reset {isDemoMode ? 'Test Data' : 'Live Database'}</p>
+                            <p className="text-xs text-t3">Removes saved records only in the currently active workspace.</p>
                         </div>
                         <Button pill size="sm" variant="danger" onClick={handleReset}>
                             Reset
@@ -552,6 +637,8 @@ const Settings = () => {
                     </div>
                 </Card>
             )}
+
+            <ExcelImportModal open={showExcelModal} onClose={() => setShowExcelModal(false)} />
         </div>
     );
 };

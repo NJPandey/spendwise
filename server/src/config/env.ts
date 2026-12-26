@@ -4,6 +4,7 @@ export interface AppConfig {
     env: 'development' | 'production' | 'test';
     port: number;
     dbPath: string;
+    demoDbPath: string;
     corsOrigin: string | string[];
     trustProxy: boolean;
     jsonBodyLimit: string;
@@ -20,6 +21,12 @@ export function loadConfig(): AppConfig {
     const rawPort = Number(process.env.PORT ?? 4000);
     const port = Number.isFinite(rawPort) && rawPort > 0 ? rawPort : 4000;
     const defaultDbPath = path.resolve(process.cwd(), 'data', 'spendwise.db');
+    const dbPath = process.env.DB_PATH ?? defaultDbPath;
+    const demoDbPath =
+        process.env.DEMO_DB_PATH ??
+        (dbPath === ':memory:'
+            ? ':memory:'
+            : path.join(path.dirname(dbPath), `${path.basename(dbPath, path.extname(dbPath))}-demo.db`));
     const rawOrigin = process.env.CORS_ORIGIN ?? 'http://localhost:5173,http://127.0.0.1:5173';
     const corsOrigin = rawOrigin.includes(',')
         ? rawOrigin.split(',').map((s) => s.trim()).filter(Boolean)
@@ -28,7 +35,8 @@ export function loadConfig(): AppConfig {
     return {
         env,
         port,
-        dbPath: process.env.DB_PATH ?? defaultDbPath,
+        dbPath,
+        demoDbPath,
         corsOrigin,
         trustProxy: process.env.TRUST_PROXY === 'true',
         jsonBodyLimit: process.env.JSON_BODY_LIMIT ?? '5mb',

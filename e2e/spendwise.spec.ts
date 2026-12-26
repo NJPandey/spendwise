@@ -5,7 +5,7 @@ test.describe('SpendWise E2E', () => {
         await request.post('/api/v1/backup/reset');
     });
 
-    test('core user journey: onboarding, quick-add persistence, demo data, theme, budgets, timeline, insights', async ({ page, request, isMobile }) => {
+    test('core user journey: live default empty, test data toggle, future plan, excel modal, budgets, timeline, insights', async ({ page, isMobile }) => {
         const consoleErrors: string[] = [];
         const pageErrors: string[] = [];
         const failedRequests: string[] = [];
@@ -20,16 +20,16 @@ test.describe('SpendWise E2E', () => {
             }
         });
 
-        // 1. Fresh onboarding
+        // 1. Live workspace starts completely empty by default
         await page.goto('/');
         await expect(page.getByText('STEP 01')).toBeVisible();
-        await expect(page.getByRole('button', { name: /Try Sample Data/i })).toBeVisible();
+        await expect(page.getByRole('button', { name: /Try Test Data/i })).toBeVisible();
 
-        // Check zero horizontal overflow
+        // Check zero horizontal overflow on Live mobile & desktop
         const overflow = await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1);
         expect(overflow).toBeTruthy();
 
-        // 2. Quick-Add Drawer & persistence across reload
+        // 2. Quick-Add in Live mode & persistence across reload
         if (isMobile) {
             await page.getByRole('button', { name: 'Add expense' }).click();
         } else {
@@ -46,38 +46,60 @@ test.describe('SpendWise E2E', () => {
         await page.reload();
         await expect(page.getByText('Playwright Groceries')).toBeVisible();
 
-        // 3. Load realistic sample month via API & verify views
-        await request.post('/api/v1/backup/seed-demo');
-        await page.reload();
+        // 3. Toggle to isolated Test Data sandbox & verify realistic dashboards
+        await page.getByRole('group', { name: 'Data workspace mode' }).getByRole('button', { name: /Test/i }).click();
+        await expect(page.getByText(/Viewing/i).getByText('Test Data')).toBeVisible();
         await expect(page.getByText('Wallets')).toBeVisible();
         await expect(page.getByText('Spending Breakdown')).toBeVisible();
 
-        // 4. Budgets page + Paid in full fixed rent + Bill toggle
+        // 4. Budgets page + Paid in full fixed categories
         await page.goto('/planner');
         await expect(page.getByText('Paid in full').first()).toBeVisible();
         const budgetOverflow = await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1);
         expect(budgetOverflow).toBeTruthy();
 
-        // 5. Timeline search & view toggle
+        // 5. Future Plan page (right below Budgets) across Day / Week / Month / Year
+        await page.goto('/future');
+        await expect(page.getByRole('heading', { name: 'Future Plan' })).toBeVisible();
+        await page.getByRole('button', { name: 'Day' }).click();
+        await expect(page.getByText('Day Cashflow Projection')).toBeVisible();
+        await page.getByRole('button', { name: 'Week' }).click();
+        await expect(page.getByText('This Week')).toBeVisible();
+        await page.getByRole('button', { name: 'Year' }).click();
+        await expect(page.getByText(/Annual Roadmap/i).first()).toBeVisible();
+        const futureOverflow = await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1);
+        expect(futureOverflow).toBeTruthy();
+
+        // 6. Timeline search + Import Excel modal opens cleanly
         await page.goto('/expenses');
         await expect(page.getByText('Morning Espresso')).toBeVisible();
+        await page.getByRole('button', { name: 'Import Excel' }).click();
+        await expect(page.getByRole('dialog', { name: /Import from Excel/i })).toBeVisible();
+        await page.getByRole('button', { name: 'Close' }).click();
+
         await page.getByPlaceholder(/Search expenses/i).fill('Espresso');
         await expect(page.getByText('1 transaction')).toBeVisible();
         const timelineOverflow = await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1);
         expect(timelineOverflow).toBeTruthy();
 
-        // 6. Insights + 50/30/20 + Simulator
+        // 7. Switching back to Live preserves exact real expense without Demo pollution
+        await page.getByRole('group', { name: 'Data workspace mode' }).getByRole('button', { name: 'Live' }).click();
+        await page.goto('/');
+        await expect(page.getByText('Playwright Groceries')).toBeVisible();
+        await expect(page.getByText('Morning Espresso')).toBeHidden();
+
+        // 8. Insights + 50/30/20 + Simulator
         await page.goto('/insights');
         await expect(page.getByText('50 / 30 / 20 Balance')).toBeVisible();
         await expect(page.getByText('Smart Saving Advice')).toBeVisible();
         const insightsOverflow = await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1);
         expect(insightsOverflow).toBeTruthy();
 
-        // 7. Unknown route renders NotFound fallback
+        // 9. Unknown route renders NotFound fallback
         await page.goto('/unknown-page-check');
         await expect(page.getByText('Page not found')).toBeVisible();
 
-        // 8. Theme toggle persists across reload
+        // 10. Theme toggle persists across reload
         await page.goto('/settings?tab=appearance');
         const toggle = page.getByRole('switch');
         await toggle.click();

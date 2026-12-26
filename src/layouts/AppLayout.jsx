@@ -3,6 +3,7 @@ import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
     LayoutGrid,
     PieChart,
+    CalendarRange,
     CalendarClock,
     Sparkles,
     Settings,
@@ -12,6 +13,8 @@ import {
     RefreshCw,
     AlertTriangle,
     Wallet,
+    FlaskConical,
+    Database,
 } from 'lucide-react';
 import { cn } from '../utils/cn';
 import { useApp } from '../contexts/useApp';
@@ -21,9 +24,13 @@ import NotificationCenter from '../components/NotificationCenter';
 const PRIMARY_NAV = [
     { icon: LayoutGrid, label: 'Overview', path: '/' },
     { icon: PieChart, label: 'Budgets', path: '/planner' },
+    { icon: CalendarRange, label: 'Future Plan', path: '/future' },
     { icon: CalendarClock, label: 'Timeline', path: '/expenses' },
     { icon: Sparkles, label: 'Insights', path: '/insights' },
 ];
+
+const MOBILE_NAV_LEFT = PRIMARY_NAV.slice(0, 2); // Overview, Budgets
+const MOBILE_NAV_RIGHT = [PRIMARY_NAV[2], PRIMARY_NAV[3]]; // Future Plan, Timeline
 
 const isRouteActive = (pathname, path) =>
     path === '/'
@@ -32,7 +39,7 @@ const isRouteActive = (pathname, path) =>
 
 const AppLayout = () => {
     const location = useLocation();
-    const { settings, toggleTheme, bootLoading, bootError, reloadAll, openExpenseDrawer } = useApp();
+    const { settings, toggleTheme, isDemoMode, switchDataMode, bootLoading, bootError, reloadAll, openExpenseDrawer } = useApp();
     const isLight = settings.theme === 'light';
 
     return (
@@ -116,27 +123,84 @@ const AppLayout = () => {
             {/* Right Content Wrapper */}
             <div className="flex-1 md:ml-64 flex flex-col min-w-0 w-full max-w-full">
                 {/* Sticky Frosted Header Bar (Mobile + Desktop utilities) */}
-                <header className="sticky top-0 h-14 px-4 sm:px-6 lg:px-10 liquid-rail border-b flex items-center justify-between z-30 w-full">
-                    <div className="flex items-center gap-2.5 md:hidden">
+                <header className="sticky top-0 h-14 px-3 sm:px-6 lg:px-10 liquid-rail border-b flex items-center justify-between gap-2 z-30 w-full">
+                    <div className="flex items-center gap-2 md:hidden shrink-0">
                         <div className="h-7 w-7 rounded-xl btn-liquid-primary flex items-center justify-center">
                             <Wallet className="w-3.5 h-3.5 text-white" />
                         </div>
-                        <span className="font-bold font-display text-sm text-t1">SpendWise</span>
+                        <span className="font-bold font-display text-sm text-t1 hidden sm:inline">SpendWise</span>
                     </div>
-                    <div className="hidden md:flex items-center gap-2 text-xs text-t3">
-                        <span className="w-2 h-2 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.65)]" />
-                        <span>
-                            {import.meta.env.VITE_DEMO_MODE === 'true'
-                                ? 'Live Demo · Saved in Browser'
-                                : 'Synced locally · SQLite'}
-                        </span>
+                    <div className="hidden md:flex items-center gap-3">
+                        <div className="flex items-center gap-2 text-xs text-t3">
+                            <span
+                                className={cn(
+                                    'w-2 h-2 rounded-full',
+                                    isDemoMode
+                                        ? 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.65)]'
+                                        : 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.65)]',
+                                )}
+                            />
+                            <span>
+                                {isDemoMode
+                                    ? 'Test Data Sandbox · Isolated'
+                                    : import.meta.env.VITE_DEMO_MODE === 'true'
+                                      ? 'Live Data · Saved in Browser'
+                                      : 'Live Data · SQLite'}
+                            </span>
+                        </div>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                        {/* Prominent Live vs Test Data Switcher */}
+                        <div
+                            role="group"
+                            aria-label="Data workspace mode"
+                            className="inline-flex items-center p-0.5 rounded-full border border-line bg-field shrink-0"
+                        >
+                            <button
+                                type="button"
+                                onClick={() => switchDataMode('live')}
+                                aria-pressed={!isDemoMode}
+                                className={cn(
+                                    'inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-[11px] font-semibold transition-all cursor-pointer whitespace-nowrap',
+                                    !isDemoMode
+                                        ? 'bg-emerald-500/20 text-emerald-500 shadow-xs'
+                                        : 'text-t3 hover:text-t1',
+                                )}
+                            >
+                                <Database className="w-3 h-3" />
+                                <span>Live</span>
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => switchDataMode('demo')}
+                                aria-pressed={isDemoMode}
+                                className={cn(
+                                    'inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-[11px] font-semibold transition-all cursor-pointer whitespace-nowrap',
+                                    isDemoMode
+                                        ? 'bg-amber-500/20 text-amber-500 shadow-xs'
+                                        : 'text-t3 hover:text-t1',
+                                )}
+                            >
+                                <FlaskConical className="w-3 h-3" />
+                                <span>Test<span className="hidden sm:inline"> Data</span></span>
+                            </button>
+                        </div>
+
+                        <NavLink
+                            to="/insights"
+                            className={cn(
+                                'md:hidden h-8 w-8 rounded-xl border border-line bg-field hover:bg-hover flex items-center justify-center shrink-0',
+                                location.pathname.startsWith('/insights') ? 'text-teal-500' : 'text-t2 hover:text-t1',
+                            )}
+                            aria-label="Insights"
+                        >
+                            <Sparkles className="w-4 h-4" />
+                        </NavLink>
                         <button
                             type="button"
                             onClick={toggleTheme}
-                            className="md:hidden h-9 w-9 rounded-xl border border-line bg-field hover:bg-hover flex items-center justify-center text-t2 hover:text-t1 cursor-pointer"
+                            className="md:hidden h-8 w-8 rounded-xl border border-line bg-field hover:bg-hover flex items-center justify-center text-t2 hover:text-t1 cursor-pointer shrink-0"
                             aria-label="Toggle theme"
                         >
                             {isLight ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
@@ -144,13 +208,29 @@ const AppLayout = () => {
                         <NotificationCenter />
                         <NavLink
                             to="/settings"
-                            className="md:hidden h-9 w-9 rounded-xl border border-line bg-field hover:bg-hover flex items-center justify-center text-t2 hover:text-t1"
+                            className="md:hidden h-8 w-8 rounded-xl border border-line bg-field hover:bg-hover flex items-center justify-center text-t2 hover:text-t1 shrink-0"
                             aria-label="Settings"
                         >
                             <Settings className="w-4 h-4" />
                         </NavLink>
                     </div>
                 </header>
+
+                {isDemoMode && (
+                    <div className="px-4 sm:px-6 lg:px-10 py-2 bg-amber-500/12 border-b border-amber-500/25 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-600 dark:text-amber-300">
+                        <span className="flex items-center gap-2 font-medium">
+                            <FlaskConical className="w-3.5 h-3.5 shrink-0" />
+                            Viewing <strong>Test Data</strong> sandbox. Your real <strong>Live Data</strong> stays completely separate and untouched.
+                        </span>
+                        <button
+                            type="button"
+                            onClick={() => switchDataMode('live')}
+                            className="font-semibold underline underline-offset-2 hover:opacity-80 cursor-pointer shrink-0"
+                        >
+                            Switch back to Live
+                        </button>
+                    </div>
+                )}
 
                 <main className="flex-1 min-w-0 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-10 py-6 overflow-x-clip">
                     {bootLoading ? (
@@ -176,7 +256,7 @@ const AppLayout = () => {
 
             {/* Mobile Floating Liquid Bottom Bar */}
             <nav className="md:hidden fixed bottom-3 left-3 right-3 h-16 rounded-2xl liquid-panel grid grid-cols-5 items-center px-1 z-40">
-                {PRIMARY_NAV.slice(0, 2).map((item) => {
+                {MOBILE_NAV_LEFT.map((item) => {
                     const active = isRouteActive(location.pathname, item.path);
                     return (
                         <NavLink
@@ -204,7 +284,7 @@ const AppLayout = () => {
                     </button>
                 </div>
 
-                {PRIMARY_NAV.slice(2).map((item) => {
+                {MOBILE_NAV_RIGHT.map((item) => {
                     const active = isRouteActive(location.pathname, item.path);
                     return (
                         <NavLink
@@ -216,7 +296,7 @@ const AppLayout = () => {
                             )}
                         >
                             <item.icon className="w-4.5 h-4.5" />
-                            <span className="text-[10px] font-medium">{item.label}</span>
+                            <span className="text-[10px] font-medium">{item.label === 'Future Plan' ? 'Future' : item.label}</span>
                         </NavLink>
                     );
                 })}

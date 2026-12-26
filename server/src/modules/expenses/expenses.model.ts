@@ -62,6 +62,11 @@ export const listExpensesQuerySchema = z.object({
     limit: z.coerce.number().int().min(1).max(200).default(25),
 });
 
+export const bulkImportExpensesSchema = z.object({
+    items: z.array(createExpenseSchema).min(1, 'At least one expense row is required').max(2000, 'Import up to 2000 rows per batch'),
+    skipDuplicates: z.boolean().default(true),
+});
+
 export const expenseIdParamSchema = z.object({
     id: z.string().trim().min(1).max(80),
 });
@@ -69,3 +74,4 @@ export const expenseIdParamSchema = z.object({
 export type CreateExpenseInput = z.infer<typeof createExpenseSchema>;
 export type UpdateExpenseInput = z.infer<typeof updateExpenseSchema>;
 export type ListExpensesQuery = z.infer<typeof listExpensesQuerySchema>;
+export type BulkImportExpensesInput = z.infer<typeof bulkImportExpensesSchema>;
