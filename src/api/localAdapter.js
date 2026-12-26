@@ -1,7 +1,31 @@
 import { CATEGORY_GROUPS, DEFAULT_CATEGORIES, GROUP_ORDER, normalizeCategoryId } from '../utils/constants';
 import { getCurrentMonthKey, getTodayKey, shiftMonthKey } from '../utils/format';
 
-const STORAGE_KEY = 'spendwise_demo_state_v2';
+const LIVE_STORAGE_KEY = 'spendwise_live_state_v3';
+const DEMO_STORAGE_KEY = 'spendwise_demo_state_v3';
+const DATA_MODE_KEY = 'spendwise_data_mode';
+
+export function getLocalDataMode() {
+    try {
+        return localStorage.getItem(DATA_MODE_KEY) === 'demo' ? 'demo' : 'live';
+    } catch {
+        return 'live';
+    }
+}
+
+export function setLocalDataMode(mode) {
+    const clean = mode === 'demo' ? 'demo' : 'live';
+    try {
+        localStorage.setItem(DATA_MODE_KEY, clean);
+    } catch {
+        // ignore
+    }
+    return clean;
+}
+
+function getStorageKey() {
+    return getLocalDataMode() === 'demo' ? DEMO_STORAGE_KEY : LIVE_STORAGE_KEY;
+}
 
 const WALLET_META = [
     { id: 'upi', label: 'UPI', accent: '#0D9488' },
@@ -51,6 +75,7 @@ function createInitialState(withDemo = true) {
         expenses: [],
         plans: {},
         recurringItems: [],
+        futureExpenses: [],
     };
 
     if (!withDemo) return state;
@@ -142,24 +167,58 @@ function createInitialState(withDemo = true) {
     addExp('Index SIP', 15000, 'investments', 'netbanking', `${twoBack}-05`, true);
     addExp('Savings Transfer', 9000, 'savings', 'netbanking', `${twoBack}-05`, true);
 
+    // Rich Future Plan samples across Day / Week / Month / Year horizons
+    const addDaysKey = (days) => {
+        const dt = new Date(now.getTime());
+        dt.setDate(dt.getDate() + days);
+        return getTodayKey(dt);
+    };
+    const nextM1 = shiftMonthKey(cur, 1);
+    const nextM2 = shiftMonthKey(cur, 2);
+    const nextM4 = shiftMonthKey(cur, 4);
+    const futureSeeds = [
+        ['Fresh Groceries Restock', 1800, 'groceries', 'day', addDaysKey(1), 'upi', 'essential', false, 'Weekly veggies & milk'],
+        ['Dentist Routine Checkup', 1200, 'healthcare', 'day', addDaysKey(3), 'card', 'essential', false, 'Evening slot'],
+        ['Weekend Dinner with Friends', 2400, 'dining', 'week', addDaysKey(5), 'card', 'optional', false, 'Birthday meetup'],
+        ['Car Fuel & Wash', 2600, 'transport', 'week', addDaysKey(10), 'wallet', 'normal', false, 'Highway trip prep'],
+        ['Home Maintenance & Filters', 3500, 'housing', 'month', `${nextM1}-08`, 'upi', 'normal', false, 'Water purifier service'],
+        ['Annual Health Checkup Pack', 4999, 'healthcare', 'month', `${nextM2}-12`, 'card', 'essential', false, 'Preventive labs'],
+        ['Goa Long Weekend Trip', 22000, 'travel', 'month', `${nextM4}-18`, 'card', 'optional', false, 'Flights + homestay'],
+        ['Annual Term & Vehicle Insurance', 18500, 'insurance', 'year', clampDay(shiftMonthKey(cur, 6), 15), 'netbanking', 'essential', true, 'Yearly renewal'],
+        ['Laptop Upgrade Fund', 45000, 'shopping', 'year', clampDay(shiftMonthKey(cur, 9), 20), 'card', 'optional', false, 'Planned annual purchase'],
+    ];
+    for (const [title, amount, category, horizon, plannedDate, paymentMode, priority, isRecurring, notes] of futureSeeds) {
+        state.futureExpenses.push({
+            id: uid(), title, amount, category, horizon, plannedDate, endDate: null,
+            paymentMode, priority, status: 'planned', isRecurring, linkedExpenseId: null,
+            notes, createdAt: iso, updatedAt: iso,
+        });
+    }
+
     return state;
 }
 
 function loadState() {
+    const isDemo = getLocalDataMode() === 'demo';
+    const key = getStorageKey();
     try {
-        const raw = localStorage.getItem(STORAGE_KEY);
-        if (raw) return JSON.parse(raw);
+        const raw = localStorage.getItem(key);
+        if (raw) {
+            const parsed = JSON.parse(raw);
+            if (!Array.isArray(parsed.futureExpenses)) parsed.futureExpenses = [];
+            return parsed;
+        }
     } catch {
         // ignore
     }
-    const fresh = createInitialState(true);
+    const fresh = createInitialState(isDemo);
     saveState(fresh);
     return fresh;
 }
 
 function saveState(state) {
     try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        localStorage.setItem(getStorageKey(), JSON.stringify(state));
     } catch {
         // ignore
     }
@@ -376,6 +435,8 @@ function buildCsv(state, params = {}) {
 function filterExpenses(state, params = {}) {
     let rows = state.expenses.map((e) => hydrateExpense(state, e));
     if (params.month) rows = rows.filter((r) => r.date.startsWith(params.month));
+    if (params.from) rows = rows.filter((r) => r.date >= params.from);
+    if (params.to) rows = rows.filter((r) => r.date <= params.to);
     if (params.category) rows = rows.filter((r) => r.category === normalizeCategoryId(params.category));
     if (params.group) rows = rows.filter((r) => r.categoryGroup === params.group);
     if (params.paymentMode) rows = rows.filter((r) => r.paymentMode === params.paymentMode);
@@ -472,8 +533,52 @@ export const localApi = {
                     }
                 }
             }
+            for (const f of state.futureExpenses) {
+                if (f.linkedExpenseId === id) {
+                    f.status = 'planned';
+                    f.linkedExpenseId = null;
+                }
+            }
             saveState(state);
             return ok({ deletedId: id });
+        },
+        importBulk: ({ items = [], skipDuplicates = true } = {}) => {
+            const state = loadState();
+            const iso = new Date().toISOString();
+            const existingKeys = new Set(
+                state.expenses.map((e) => `${e.date}|${e.title.trim().toLowerCase()}|${round2(e.amount).toFixed(2)}`),
+            );
+            const batchKeys = new Set();
+            let imported = 0;
+            let skippedDuplicates = 0;
+            for (const item of items) {
+                const key = `${item.date}|${String(item.title).trim().toLowerCase()}|${round2(item.amount).toFixed(2)}`;
+                if (skipDuplicates && (existingKeys.has(key) || batchKeys.has(key))) {
+                    skippedDuplicates++;
+                    continue;
+                }
+                batchKeys.add(key);
+                state.expenses.unshift({
+                    id: uid(),
+                    title: item.title,
+                    amount: round2(Number(item.amount)),
+                    category: normalizeCategoryId(item.category),
+                    paymentMode: item.paymentMode || 'upi',
+                    date: item.date,
+                    notes: item.notes || '',
+                    isFixed: Boolean(item.isFixed),
+                    plannedItemId: null,
+                    createdAt: iso,
+                    updatedAt: iso,
+                });
+                imported++;
+            }
+            saveState(state);
+            return ok({ imported, skippedDuplicates, totalReceived: items.length });
+        },
+        exportRows: (params = {}) => {
+            const { items } = filterExpenses(loadState(), { ...params, page: 1, limit: 100000 });
+            return ok(items);
         },
         exportCsvUrl: (params) => {
             const csv = buildCsv(loadState(), params);
@@ -661,14 +766,220 @@ export const localApi = {
             return ok(state.settings);
         },
     },
+    future: {
+        forecast: () => {
+            const state = loadState();
+            const now = new Date();
+            const allItems = state.futureExpenses
+                .map((f) => hydrateExpense(state, f))
+                .sort((a, b) => a.plannedDate.localeCompare(b.plannedDate));
+            const activeItems = allItems.filter((i) => i.status !== 'skipped');
+            const recurring = state.recurringItems.filter((r) => r.isActive);
+            const monthlyIncome = state.settings.defaultMonthlyIncome || 0;
+            const monthlyRecurringTotal = round2(recurring.reduce((s, r) => s + r.amount, 0));
+            const plannedItems = allItems.filter((i) => i.status === 'planned');
+            const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+            const DAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+            const addDays = (base, d) => { const x = new Date(base.getTime()); x.setDate(x.getDate() + d); return x; };
+            const startOfWeek = (d) => { const dt = new Date(d.getFullYear(), d.getMonth(), d.getDate()); dt.setDate(dt.getDate() - ((dt.getDay() + 6) % 7)); return dt; };
+
+            const days = Array.from({ length: 14 }, (_, i) => {
+                const dt = addDays(now, i);
+                const dateKey = getTodayKey(dt);
+                const items = activeItems.filter((f) => f.plannedDate === dateKey);
+                const recDue = recurring.filter((r) => clampDay(dateKey.slice(0, 7), r.dayOfMonth) === dateKey);
+                const plannedAmount = round2(items.filter((x) => x.status === 'planned').reduce((s, x) => s + x.amount, 0));
+                const recurringAmount = round2(recDue.reduce((s, r) => s + r.amount, 0));
+                return {
+                    date: dateKey,
+                    label: i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : `${DAY_SHORT[dt.getDay()]} ${dt.getDate()}`,
+                    shortDay: DAY_SHORT[dt.getDay()],
+                    dayNum: dt.getDate(),
+                    monthShort: MONTH_SHORT[dt.getMonth()],
+                    plannedAmount,
+                    recurringAmount,
+                    totalOutflow: round2(plannedAmount + recurringAmount),
+                    items,
+                    recurringDue: recDue,
+                };
+            });
+
+            const ws0 = startOfWeek(now);
+            const weeks = Array.from({ length: 8 }, (_, w) => {
+                const ws = addDays(ws0, w * 7);
+                const we = addDays(ws, 6);
+                const startKey = getTodayKey(ws);
+                const endKey = getTodayKey(we);
+                const items = activeItems.filter((f) => f.plannedDate >= startKey && f.plannedDate <= endKey);
+                const plannedAmount = round2(items.filter((x) => x.status === 'planned').reduce((s, x) => s + x.amount, 0));
+                const essentialAmount = round2(items.filter((x) => x.status === 'planned' && x.priority === 'essential').reduce((s, x) => s + x.amount, 0));
+                let recurringAmount = 0;
+                for (let d = 0; d < 7; d++) {
+                    const dk = getTodayKey(addDays(ws, d));
+                    for (const r of recurring) {
+                        if (clampDay(dk.slice(0, 7), r.dayOfMonth) === dk) recurringAmount += r.amount;
+                    }
+                }
+                recurringAmount = round2(recurringAmount);
+                return {
+                    weekIndex: w + 1,
+                    label: w === 0 ? 'This Week' : w === 1 ? 'Next Week' : `Week ${w + 1}`,
+                    rangeLabel: `${ws.getDate()} ${MONTH_SHORT[ws.getMonth()]} – ${we.getDate()} ${MONTH_SHORT[we.getMonth()]}`,
+                    startDate: startKey,
+                    endDate: endKey,
+                    plannedAmount,
+                    essentialAmount,
+                    recurringAmount,
+                    totalOutflow: round2(plannedAmount + recurringAmount),
+                    items,
+                };
+            });
+
+            const curMonth = getCurrentMonthKey(now);
+            const months = Array.from({ length: 12 }, (_, m) => {
+                const mk = shiftMonthKey(curMonth, m);
+                const items = activeItems.filter((f) => f.plannedDate.startsWith(mk));
+                const plannedAmount = round2(items.filter((x) => x.status === 'planned').reduce((s, x) => s + x.amount, 0));
+                const income = (state.plans[mk]?.income > 0 ? state.plans[mk].income : monthlyIncome) || 0;
+                const totalOutflow = round2(plannedAmount + monthlyRecurringTotal);
+                const [yr, mo] = mk.split('-').map(Number);
+                return {
+                    monthKey: mk,
+                    label: `${MONTH_SHORT[mo - 1]} ${yr}`,
+                    shortLabel: MONTH_SHORT[mo - 1],
+                    year: yr,
+                    income,
+                    plannedAmount,
+                    recurringAmount: monthlyRecurringTotal,
+                    totalOutflow,
+                    projectedSurplus: round2(income - totalOutflow),
+                    items,
+                };
+            });
+
+            const yearSet = new Set([String(now.getFullYear()), String(now.getFullYear() + 1)]);
+            activeItems.forEach((f) => yearSet.add(f.plannedDate.slice(0, 4)));
+            const years = [...yearSet].sort().map((yr) => {
+                const items = activeItems.filter((f) => f.plannedDate.startsWith(yr));
+                const plannedAmount = round2(items.filter((x) => x.status === 'planned').reduce((s, x) => s + x.amount, 0));
+                const recurringAnnual = round2(monthlyRecurringTotal * 12);
+                const incomeAnnual = round2(monthlyIncome * 12);
+                const quarters = [1, 2, 3, 4].map((q) => {
+                    const mStart = String((q - 1) * 3 + 1).padStart(2, '0');
+                    const mEnd = String(q * 3).padStart(2, '0');
+                    const qItems = items.filter((f) => f.plannedDate.slice(5, 7) >= mStart && f.plannedDate.slice(5, 7) <= mEnd && f.status === 'planned');
+                    return { quarter: `Q${q}`, amount: round2(qItems.reduce((s, x) => s + x.amount, 0)), count: qItems.length };
+                });
+                return {
+                    year: yr, incomeAnnual, plannedAmount, recurringAnnual,
+                    totalOutflow: round2(plannedAmount + recurringAnnual),
+                    projectedSurplus: round2(incomeAnnual - plannedAmount - recurringAnnual),
+                    quarters, items,
+                };
+            });
+
+            return ok({
+                summary: {
+                    monthlyIncome, monthlyRecurringTotal,
+                    totalPlanned: round2(plannedItems.reduce((s, i) => s + i.amount, 0)),
+                    totalEssential: round2(plannedItems.filter((i) => i.priority === 'essential').reduce((s, i) => s + i.amount, 0)),
+                    totalOptional: round2(plannedItems.filter((i) => i.priority === 'optional').reduce((s, i) => s + i.amount, 0)),
+                    completedTotal: round2(allItems.filter((i) => i.status === 'completed').reduce((s, i) => s + i.amount, 0)),
+                    itemCount: plannedItems.length,
+                    next12MonthsOutflow: round2(months.reduce((s, m) => s + m.totalOutflow, 0)),
+                    next12MonthsIncome: round2(months.reduce((s, m) => s + m.income, 0)),
+                    next12MonthsSurplus: round2(months.reduce((s, m) => s + m.projectedSurplus, 0)),
+                },
+                days, weeks, months, years, items: allItems,
+            });
+        },
+        list: (params = {}) => {
+            const state = loadState();
+            let rows = state.futureExpenses.map((f) => hydrateExpense(state, f));
+            if (params.horizon) rows = rows.filter((r) => r.horizon === params.horizon);
+            if (params.status) rows = rows.filter((r) => r.status === params.status);
+            if (params.from) rows = rows.filter((r) => r.plannedDate >= params.from);
+            if (params.to) rows = rows.filter((r) => r.plannedDate <= params.to);
+            rows.sort((a, b) => a.plannedDate.localeCompare(b.plannedDate));
+            return ok(rows);
+        },
+        create: (data) => {
+            const state = loadState();
+            const iso = new Date().toISOString();
+            const rec = {
+                id: uid(), title: data.title, amount: round2(Number(data.amount)),
+                category: normalizeCategoryId(data.category), horizon: data.horizon || 'month',
+                plannedDate: data.plannedDate, endDate: data.endDate || null,
+                paymentMode: data.paymentMode || 'upi', priority: data.priority || 'normal',
+                status: 'planned', isRecurring: Boolean(data.isRecurring), linkedExpenseId: null,
+                notes: data.notes || '', createdAt: iso, updatedAt: iso,
+            };
+            state.futureExpenses.push(rec);
+            saveState(state);
+            return ok(hydrateExpense(state, rec));
+        },
+        update: (id, data) => {
+            const state = loadState();
+            const idx = state.futureExpenses.findIndex((f) => f.id === id);
+            if (idx < 0) return Promise.reject(new Error('Future plan item not found'));
+            state.futureExpenses[idx] = { ...state.futureExpenses[idx], ...data, updatedAt: new Date().toISOString() };
+            saveState(state);
+            return ok(hydrateExpense(state, state.futureExpenses[idx]));
+        },
+        convert: (id, opts = {}) => {
+            const state = loadState();
+            const item = state.futureExpenses.find((f) => f.id === id);
+            if (!item) return Promise.reject(new Error('Future plan item not found'));
+            const iso = new Date().toISOString();
+            const exp = {
+                id: uid(), title: item.title, amount: item.amount, category: item.category,
+                paymentMode: opts.paymentMode || item.paymentMode, date: opts.date || item.plannedDate,
+                notes: item.notes ? `${item.notes} (from Future Plan)` : 'Logged from Future Plan',
+                isFixed: item.isRecurring, plannedItemId: null, createdAt: iso, updatedAt: iso,
+            };
+            state.expenses.unshift(exp);
+            item.status = 'completed';
+            item.linkedExpenseId = exp.id;
+            item.updatedAt = iso;
+            saveState(state);
+            return ok({ futureItem: hydrateExpense(state, item), expense: hydrateExpense(state, exp) });
+        },
+        copyToBudget: ({ monthKey }) => {
+            const state = loadState();
+            const p = ensurePlan(state, monthKey);
+            const existing = new Set(p.plannedItems.map((e) => `${e.title.trim().toLowerCase()}|${e.dueDate || ''}|${round2(e.amount).toFixed(2)}`));
+            let addedCount = 0;
+            let skippedCount = 0;
+            for (const f of state.futureExpenses) {
+                if (f.status !== 'planned' || !f.plannedDate.startsWith(monthKey)) continue;
+                const key = `${f.title.trim().toLowerCase()}|${f.plannedDate}|${round2(f.amount).toFixed(2)}`;
+                if (existing.has(key)) { skippedCount++; continue; }
+                p.plannedItems.push({
+                    id: uid(), monthKey, title: f.title, amount: f.amount, category: f.category,
+                    dueDate: f.plannedDate, isRecurring: f.isRecurring, recurringTemplateId: null,
+                    completed: false, linkedExpenseId: null, notes: f.notes || '',
+                    createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+                });
+                addedCount++;
+            }
+            saveState(state);
+            return ok({ monthKey, addedCount, skippedCount });
+        },
+        remove: (id) => {
+            const state = loadState();
+            state.futureExpenses = state.futureExpenses.filter((f) => f.id !== id);
+            saveState(state);
+            return ok({ deletedId: id });
+        },
+    },
     backup: {
         stats: () => {
             const state = loadState();
-            return ok({ expenses: state.expenses.length, totalCategories: allCats(state).length, customCategories: state.customCategories.length, monthlyPlans: Object.keys(state.plans).length, plannedItems: Object.values(state.plans).reduce((s, p) => s + p.plannedItems.length, 0), recurringItems: state.recurringItems.length });
+            return ok({ expenses: state.expenses.length, totalCategories: allCats(state).length, customCategories: state.customCategories.length, monthlyPlans: Object.keys(state.plans).length, plannedItems: Object.values(state.plans).reduce((s, p) => s + p.plannedItems.length, 0), recurringItems: state.recurringItems.length, futureExpenses: state.futureExpenses.length });
         },
         exportAll: () => {
             const state = loadState();
-            return ok({ version: 2, exportedAt: new Date().toISOString(), customCategories: state.customCategories, expenses: state.expenses, monthlyPlans: Object.values(state.plans), recurringItems: state.recurringItems, settings: state.settings });
+            return ok({ version: 2, exportedAt: new Date().toISOString(), customCategories: state.customCategories, expenses: state.expenses, monthlyPlans: Object.values(state.plans), recurringItems: state.recurringItems, futureExpenses: state.futureExpenses, settings: state.settings });
         },
         importAll: (payload) => {
             const state = createInitialState(false);
@@ -678,6 +989,7 @@ export const localApi = {
                 state.customCategories = payload.customCategories || [];
                 state.expenses = payload.expenses || [];
                 state.recurringItems = payload.recurringItems || [];
+                state.futureExpenses = payload.futureExpenses || [];
                 state.settings = { ...state.settings, ...(payload.settings || {}) };
                 for (const p of payload.monthlyPlans || []) state.plans[p.monthKey] = p;
             }

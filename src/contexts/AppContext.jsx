@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { api } from '../api/client';
+import { api, getDataMode, setDataMode as persistDataMode } from '../api/client';
 import { formatCurrency as fmtCurrency } from '../utils/format';
 import { AppContext } from './useApp';
 import { ToastContainer } from '../components/ui/Toast';
@@ -27,6 +27,7 @@ export const AppProvider = ({ children }) => {
     });
     const [bootLoading, setBootLoading] = useState(true);
     const [bootError, setBootError] = useState(null);
+    const [dataMode, setDataModeState] = useState(() => getDataMode());
     const [dataVersion, setDataVersion] = useState(0);
     const [toasts, setToasts] = useState([]);
     const [drawerState, setDrawerState] = useState({ open: false, initialData: null });
@@ -150,6 +151,29 @@ export const AppProvider = ({ children }) => {
         [settings.currency],
     );
 
+    const switchDataMode = useCallback(
+        async (nextMode) => {
+            const clean = nextMode === 'demo' ? 'demo' : 'live';
+            if (clean === dataMode) return;
+            persistDataMode(clean);
+            setDataModeState(clean);
+            await loadBootstrap();
+            bumpData();
+            notify(
+                clean === 'demo'
+                    ? 'Switched to Sample Demo workspace (isolated from your Live data)'
+                    : 'Switched to Live Data workspace',
+                'info',
+            );
+        },
+        [dataMode, loadBootstrap, bumpData, notify],
+    );
+
+    const toggleDataMode = useCallback(
+        () => switchDataMode(dataMode === 'demo' ? 'live' : 'demo'),
+        [dataMode, switchDataMode],
+    );
+
     const value = useMemo(
         () => ({
             categories,
@@ -158,6 +182,10 @@ export const AppProvider = ({ children }) => {
             groupedSelectOptions,
             recurringItems,
             settings,
+            dataMode,
+            isDemoMode: dataMode === 'demo',
+            switchDataMode,
+            toggleDataMode,
             bootLoading,
             bootError,
             dataVersion,
@@ -182,6 +210,9 @@ export const AppProvider = ({ children }) => {
             groupedSelectOptions,
             recurringItems,
             settings,
+            dataMode,
+            switchDataMode,
+            toggleDataMode,
             bootLoading,
             bootError,
             dataVersion,

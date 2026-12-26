@@ -108,6 +108,36 @@ const MIGRATIONS: Migration[] = [
             `);
         },
     },
+    {
+        version: 2,
+        name: 'future_expenses',
+        up(db) {
+            db.exec(`
+                CREATE TABLE IF NOT EXISTS future_expenses (
+                    id TEXT PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    amount REAL NOT NULL CHECK (amount > 0),
+                    category_id TEXT NOT NULL,
+                    horizon TEXT NOT NULL CHECK (horizon IN ('day', 'week', 'month', 'year')),
+                    planned_date TEXT NOT NULL,
+                    end_date TEXT,
+                    payment_mode TEXT NOT NULL DEFAULT 'upi',
+                    priority TEXT NOT NULL DEFAULT 'normal' CHECK (priority IN ('essential', 'normal', 'optional')),
+                    status TEXT NOT NULL DEFAULT 'planned' CHECK (status IN ('planned', 'completed', 'skipped')),
+                    is_recurring INTEGER NOT NULL DEFAULT 0,
+                    linked_expense_id TEXT,
+                    notes TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    FOREIGN KEY (category_id) REFERENCES categories(id) ON UPDATE CASCADE
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_future_expenses_date ON future_expenses(planned_date ASC);
+                CREATE INDEX IF NOT EXISTS idx_future_expenses_horizon_status ON future_expenses(horizon, status);
+                CREATE INDEX IF NOT EXISTS idx_future_expenses_linked ON future_expenses(linked_expense_id);
+            `);
+        },
+    },
 ];
 
 export function runMigrations(db: AppDatabase): void {

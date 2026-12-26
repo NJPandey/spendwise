@@ -80,6 +80,26 @@ export const backupPayloadSchema = z.union([
                 }),
             )
             .default([]),
+        futureExpenses: z
+            .array(
+                z.object({
+                    id: z.string().min(1),
+                    title: z.string().min(1).max(120),
+                    amount: z.coerce.number().finite().positive(),
+                    category: z.string().min(1),
+                    horizon: z.enum(['day', 'week', 'month', 'year']).optional().default('month'),
+                    plannedDate: z.string().refine(isValidDateKey, 'Invalid future planned date'),
+                    endDate: z.string().nullable().optional(),
+                    paymentMode: paymentModeSchema.optional().default('upi'),
+                    priority: z.enum(['essential', 'normal', 'optional']).optional().default('normal'),
+                    status: z.enum(['planned', 'completed', 'skipped']).optional().default('planned'),
+                    isRecurring: z.boolean().optional().default(false),
+                    linkedExpenseId: z.string().nullable().optional(),
+                    notes: z.string().optional().default(''),
+                }),
+            )
+            .optional()
+            .default([]),
         settings: z
             .object({
                 currency: z.enum(['INR', 'USD', 'EUR', 'GBP']).optional(),

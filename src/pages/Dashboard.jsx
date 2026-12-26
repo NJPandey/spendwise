@@ -33,7 +33,7 @@ const WALLET_ICONS = {
 };
 
 const Dashboard = () => {
-    const { formatCurrency, dataVersion, notify, openExpenseDrawer, reloadAll, categoryMap } = useApp();
+    const { formatCurrency, dataVersion, notify, openExpenseDrawer, switchDataMode, isDemoMode, categoryMap } = useApp();
     const [monthKey, setMonthKey] = useState(getCurrentMonthKey());
     const [summary, setSummary] = useState(null);
     const [wallets, setWallets] = useState([]);
@@ -72,11 +72,9 @@ const Dashboard = () => {
     const handleLoadDemo = async () => {
         try {
             setSeeding(true);
-            await api.backup.seedDemo();
-            await reloadAll();
-            notify('Loaded sample month! Explore or reset anytime in Settings.');
+            await switchDataMode('demo');
         } catch (err) {
-            notify(err.message || 'Could not load sample data', 'error');
+            notify(err.message || 'Could not switch to Test Data', 'error');
         } finally {
             setSeeding(false);
         }
@@ -174,7 +172,7 @@ const Dashboard = () => {
                                 <Plus className="w-4 h-4" />
                                 Log Expense
                             </Button>
-                            {isFresh && (
+                            {isFresh && !isDemoMode && (
                                 <Button
                                     pill
                                     size="md"
@@ -184,7 +182,7 @@ const Dashboard = () => {
                                     className="bg-white/10 text-white border-white/20 hover:bg-white/15 backdrop-blur-md"
                                 >
                                     <DatabaseZap className="w-4 h-4" />
-                                    Try Sample Data
+                                    Try Test Data
                                 </Button>
                             )}
                         </div>

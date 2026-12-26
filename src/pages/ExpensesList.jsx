@@ -10,6 +10,8 @@ import {
     Trash2,
     List,
     CalendarDays,
+    FileSpreadsheet,
+    Upload,
 } from 'lucide-react';
 import Card from '../components/ui/Card';
 import Input from '../components/ui/Input';
@@ -18,8 +20,10 @@ import Select from '../components/ui/Select';
 import Breadcrumbs from '../components/ui/Breadcrumbs';
 import SegmentedControl from '../components/ui/SegmentedControl';
 import CategoryBadge from '../components/CategoryBadge';
+import { ExcelImportModal } from '../components/ExcelImportModal';
 import { useApp } from '../contexts/useApp';
 import { api } from '../api/client';
+import { exportExpensesToXlsx } from '../utils/excel';
 import { PAYMENT_MODES } from '../utils/constants';
 import { formatDate, getTodayKey } from '../utils/format';
 
@@ -42,12 +46,16 @@ const ExpensesList = () => {
     const [searchTerm, setSearchTerm] = useState(searchParams.get('search') || '');
     const [debouncedSearch, setDebouncedSearch] = useState(searchTerm);
     const [filterMonth, setFilterMonth] = useState(searchParams.get('month') || '');
+    const [filterFrom, setFilterFrom] = useState(searchParams.get('from') || '');
+    const [filterTo, setFilterTo] = useState(searchParams.get('to') || '');
     const [filterCategory, setFilterCategory] = useState(searchParams.get('category') || '');
     const [filterGroup, setFilterGroup] = useState(searchParams.get('group') || '');
     const [filterPayment, setFilterPayment] = useState(searchParams.get('paymentMode') || '');
     const [sortOption, setSortOption] = useState('date:desc');
     const [page, setPage] = useState(1);
     const [showFilters, setShowFilters] = useState(false);
+    const [showImportModal, setShowImportModal] = useState(false);
+    const [exportingXlsx, setExportingXlsx] = useState(false);
 
     // Keep filters synced when navigating via Notification/Wallet/Category links while already mounted
     const [appliedParamsKey, setAppliedParamsKey] = useState(paramsKey);
@@ -58,6 +66,8 @@ const ExpensesList = () => {
         setSearchTerm(nextSearch);
         setDebouncedSearch(nextSearch);
         setFilterMonth(sp.get('month') || '');
+        setFilterFrom(sp.get('from') || '');
+        setFilterTo(sp.get('to') || '');
         setFilterCategory(sp.get('category') || '');
         setFilterGroup(sp.get('group') || '');
         setFilterPayment(sp.get('paymentMode') || '');
@@ -83,6 +93,8 @@ const ExpensesList = () => {
             const res = await api.expenses.list({
                 search: debouncedSearch,
                 month: filterMonth,
+                from: filterFrom,
+                to: filterTo,
                 category: filterCategory,
                 group: filterGroup,
                 paymentMode: filterPayment,
@@ -98,7 +110,7 @@ const ExpensesList = () => {
         } finally {
             setLoading(false);
         }
-    }, [debouncedSearch, filterMonth, filterCategory, filterGroup, filterPayment, sortOption, page, viewMode, notify]);
+    }, [debouncedSearch, filterMonth, filterFrom, filterTo, filterCategory, filterGroup, filterPayment, sortOption, page, viewMode, notify]);
 
     useEffect(() => {
         let cancelled = false;
@@ -138,9 +150,11 @@ const ExpensesList = () => {
         }
     };
 
-    const activeFilterCount = [filterMonth, filterCategory, filterGroup, filterPayment].filter(Boolean).length;
+    const activeFilterCount = [filterMonth, filterFrom, filterTo, filterCategory, filterGroup, filterPayment].filter(Boolean).length;
     const clearFilters = () => {
         setFilterMonth('');
+        setFilterFrom('');
+        setFilterTo('');
         setFilterCategory('');
         setFilterGroup('');
         setFilterPayment('');
@@ -148,13 +162,40 @@ const ExpensesList = () => {
         setPage(1);
     };
 
-    const csvUrl = api.expenses.exportCsvUrl({
+    const filterPayload = {
         search: debouncedSearch,
         month: filterMonth,
+        from: filterFrom,
+        to: filterTo,
         category: filterCategory,
         group: filterGroup,
         paymentMode: filterPayment,
-    });
+    };
+
+    const csvUrl = api.expenses.exportCsvUrl(filterPayload);
+
+    const handleExportXlsx = async () => {
+        try {
+            setExportingXlsx(true);
+            const res = await api.expenses.exportRows(filterPayload);
+            const rows = res.data || [];
+            if (rows.length === 0) {
+                notify('No matching transactions to export.', 'info');
+                return;
+            }
+            const tag = filterMonth || (filterFrom && filterTo ? `${filterFrom}_to_${filterTo}` : getTodayKey());
+            await exportExpensesToXlsx({
+                expenses: rows,
+                filename: `spendwise_expenses_${tag}.xlsx`,
+                includeSummaries: true,
+            });
+            notify(`Exported ${rows.length} row${rows.length === 1 ? '' : 's'} to Excel (.xlsx)!`);
+        } catch (err) {
+            notify(err.message || 'Excel export failed', 'error');
+        } finally {
+            setExportingXlsx(false);
+        }
+    };
 
     const breadcrumbItems = [{ label: 'Overview', to: '/' }, { label: 'Timeline', to: '/expenses' }];
     if (filterCategory) {
@@ -186,6 +227,14 @@ const ExpensesList = () => {
                             { value: 'table', label: 'Table', icon: List },
                         ]}
                     />
+                    <Button pill variant="outline" size="sm" onClick={() => setShowImportModal(true)}>
+                        <Upload className="w-3.5 h-3.5" />
+                        Import Excel
+                    </Button>
+                    <Button pill variant="outline" size="sm" onClick={handleExportXlsx} isLoading={exportingXlsx}>
+                        <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-500" />
+                        Excel
+                    </Button>
                     <a href={csvUrl} download>
                         <Button pill variant="outline" size="sm">
                             <Download className="w-3.5 h-3.5" />
@@ -241,13 +290,31 @@ const ExpensesList = () => {
 
             {showFilters && (
                 <Card className="p-4 animate-fade-in">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                         <Input
                             label="Month"
                             type="month"
                             value={filterMonth}
                             onChange={(e) => {
                                 setFilterMonth(e.target.value);
+                                setPage(1);
+                            }}
+                        />
+                        <Input
+                            label="From Date"
+                            type="date"
+                            value={filterFrom}
+                            onChange={(e) => {
+                                setFilterFrom(e.target.value);
+                                setPage(1);
+                            }}
+                        />
+                        <Input
+                            label="To Date"
+                            type="date"
+                            value={filterTo}
+                            onChange={(e) => {
+                                setFilterTo(e.target.value);
                                 setPage(1);
                             }}
                         />
@@ -423,6 +490,8 @@ const ExpensesList = () => {
                     </Button>
                 </div>
             )}
+
+            <ExcelImportModal open={showImportModal} onClose={() => setShowImportModal(false)} />
         </div>
     );
 };

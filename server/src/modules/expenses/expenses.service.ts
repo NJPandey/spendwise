@@ -1,14 +1,16 @@
 import crypto from 'node:crypto';
 import { NotFoundError } from '../../shared/errors.js';
 import { buildPaginationMeta } from '../../shared/http.js';
+import { roundMoney } from '../../shared/types.js';
 import type { CategoriesService } from '../categories/categories.service.js';
 import type {
+    BulkImportExpensesInput,
     CreateExpenseInput,
     ExpenseDTO,
     ListExpensesQuery,
     UpdateExpenseInput,
 } from './expenses.model.js';
-import type { ExpensesRepository } from './expenses.repository.js';
+import type { ExpenseRecordInput, ExpensesRepository } from './expenses.repository.js';
 
 const escapeCsv = (val: unknown): string => {
     let str = String(val ?? '');
@@ -85,6 +87,48 @@ export class ExpensesService {
         const deleted = this.repo.delete(id);
         if (!deleted) throw new NotFoundError(`Expense "${id}" not found`);
         return { deletedId: id };
+    }
+
+    importBulk(input: BulkImportExpensesInput): {
+        imported: number;
+        skippedDuplicates: number;
+        totalReceived: number;
+    } {
+        const now = new Date().toISOString();
+        const existingKeys = input.skipDuplicates ? this.repo.findDuplicateKeys() : new Set<string>();
+        const batchKeys = new Set<string>();
+        const toInsert: ExpenseRecordInput[] = [];
+        let skippedDuplicates = 0;
+
+        for (const item of input.items) {
+            const categoryId = this.categories.ensureExists(item.category);
+            const key = `${item.date}|${item.title.trim().toLowerCase()}|${roundMoney(item.amount).toFixed(2)}`;
+            if (input.skipDuplicates && (existingKeys.has(key) || batchKeys.has(key))) {
+                skippedDuplicates++;
+                continue;
+            }
+            batchKeys.add(key);
+            toInsert.push({
+                id: crypto.randomUUID(),
+                title: item.title,
+                amount: item.amount,
+                categoryId,
+                paymentMode: item.paymentMode,
+                date: item.date,
+                notes: item.notes,
+                isFixed: item.isFixed,
+                plannedItemId: item.plannedItemId ?? null,
+                createdAt: now,
+                updatedAt: now,
+            });
+        }
+
+        const imported = toInsert.length > 0 ? this.repo.insertMany(toInsert) : 0;
+        return {
+            imported,
+            skippedDuplicates,
+            totalReceived: input.items.length,
+        };
     }
 
     exportCsv(query: Partial<ListExpensesQuery>): string {

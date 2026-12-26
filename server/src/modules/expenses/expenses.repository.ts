@@ -253,16 +253,62 @@ export class ExpensesRepository {
 
     delete(id: string): boolean {
         return this.db.transaction(() => {
-            // Keep planned_items consistent when a linked expense is removed
+            const now = new Date().toISOString();
+            // Keep planned_items and future_expenses consistent when a linked expense is removed
             this.db
                 .prepare(`
                     UPDATE planned_items
                     SET completed = 0, linked_expense_id = NULL, updated_at = ?
                     WHERE linked_expense_id = ?
                 `)
-                .run(new Date().toISOString(), id);
+                .run(now, id);
+            this.db
+                .prepare(`
+                    UPDATE future_expenses
+                    SET status = 'planned', linked_expense_id = NULL, updated_at = ?
+                    WHERE linked_expense_id = ?
+                `)
+                .run(now, id);
             const res = this.db.prepare('DELETE FROM expenses WHERE id = ?').run(id);
             return Number(res.changes) > 0;
+        });
+    }
+
+    findDuplicateKeys(): Set<string> {
+        const rows = this.db
+            .prepare('SELECT date, title, amount FROM expenses')
+            .all() as Array<{ date: string; title: string; amount: number }>;
+        const keys = new Set<string>();
+        for (const r of rows) {
+            keys.add(`${r.date}|${r.title.trim().toLowerCase()}|${roundMoney(r.amount).toFixed(2)}`);
+        }
+        return keys;
+    }
+
+    insertMany(records: ExpenseRecordInput[]): number {
+        return this.db.transaction(() => {
+            const stmt = this.db.prepare(`
+                INSERT INTO expenses (
+                    id, title, amount, category_id, payment_mode, date, notes,
+                    is_fixed, planned_item_id, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `);
+            for (const record of records) {
+                stmt.run(
+                    record.id,
+                    record.title,
+                    roundMoney(record.amount),
+                    record.categoryId,
+                    record.paymentMode,
+                    record.date,
+                    record.notes,
+                    record.isFixed ? 1 : 0,
+                    record.plannedItemId,
+                    record.createdAt,
+                    record.updatedAt,
+                );
+            }
+            return records.length;
         });
     }
 

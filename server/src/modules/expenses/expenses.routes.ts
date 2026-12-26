@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { asyncHandler, getValidated, sendOk, validate } from '../../shared/http.js';
 import {
+    bulkImportExpensesSchema,
     createExpenseSchema,
     expenseIdParamSchema,
     listExpensesQuerySchema,
@@ -32,6 +33,14 @@ export function createExpensesRouter(service: ExpensesService): Router {
             res.setHeader('Content-Type', 'text/csv; charset=utf-8');
             res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
             res.status(200).send(csv);
+        }),
+    );
+
+    router.post(
+        '/import/bulk',
+        validate(bulkImportExpensesSchema, 'body'),
+        asyncHandler(async (req, res) => {
+            sendOk(res, service.importBulk(req.body), 201);
         }),
     );
 
