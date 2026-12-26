@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
     X,
     Share2,
@@ -62,6 +63,15 @@ const ShareReportModal = ({
             cancelled = true;
         };
     }, [open, reportType]);
+
+    useEffect(() => {
+        if (!open) return undefined;
+        const onKey = (e) => {
+            if (e.key === 'Escape') onClose();
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [open, onClose]);
 
     if (!open) return null;
 
@@ -127,9 +137,14 @@ const ShareReportModal = ({
         }
     };
 
-    return (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-fade-in">
-            <div className="w-full max-w-lg rounded-3xl liquid-panel border border-line overflow-hidden shadow-2xl">
+    return createPortal(
+        <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
+            <div
+                role="dialog"
+                aria-modal="true"
+                aria-label="Share Report"
+                className="w-full max-w-lg rounded-3xl liquid-panel border border-line overflow-hidden shadow-2xl"
+            >
                 <div className="flex items-center justify-between px-6 py-4 border-b border-line">
                     <div className="flex items-center gap-2.5">
                         <div className="w-9 h-9 rounded-2xl bg-teal-500/15 flex items-center justify-center">
@@ -270,7 +285,8 @@ const ShareReportModal = ({
                     )}
                 </div>
             </div>
-        </div>
+        </div>,
+        document.body,
     );
 };
 

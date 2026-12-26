@@ -420,6 +420,7 @@ const EventPlanner = () => {
                                                     <button
                                                         type="button"
                                                         onClick={() => api.events.deleteBudgetItem(activeEvent.id, b.id).then(loadAll)}
+                                                        aria-label={`Delete budget item ${b.title}`}
                                                         className="text-t3 hover:text-rose-500 cursor-pointer"
                                                     >
                                                         <Trash2 className="w-3.5 h-3.5" />
@@ -473,6 +474,7 @@ const EventPlanner = () => {
                                                     <button
                                                         type="button"
                                                         onClick={() => api.events.deleteGuest(activeEvent.id, g.id).then(loadAll)}
+                                                        aria-label={`Remove guest ${g.name}`}
                                                         className="text-t3 hover:text-rose-500 cursor-pointer"
                                                     >
                                                         <Trash2 className="w-3.5 h-3.5" />
@@ -515,6 +517,7 @@ const EventPlanner = () => {
                                                 <button
                                                     type="button"
                                                     onClick={() => api.events.deleteTask(activeEvent.id, t.id).then(loadAll)}
+                                                    aria-label={`Delete task ${t.title}`}
                                                     className="text-t3 hover:text-rose-500 cursor-pointer"
                                                 >
                                                     <Trash2 className="w-3.5 h-3.5" />

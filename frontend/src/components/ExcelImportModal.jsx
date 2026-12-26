@@ -1,4 +1,5 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
     X,
     Upload,
@@ -94,6 +95,15 @@ export const ExcelImportModal = ({ open, onClose }) => {
             errorCount: previewRows.filter((r) => r.status === 'error').length,
         };
     }, [previewRows]);
+
+    useEffect(() => {
+        if (!open) return undefined;
+        const onKey = (e) => {
+            if (e.key === 'Escape') onClose();
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [open, onClose]);
 
     if (!open) return null;
 
@@ -212,8 +222,8 @@ export const ExcelImportModal = ({ open, onClose }) => {
         onClose();
     };
 
-    return (
-        <div className="fixed inset-0 z-[110] flex items-center justify-center p-3 sm:p-5">
+    return createPortal(
+        <div className="fixed inset-0 z-[120] flex items-center justify-center p-3 sm:p-5">
             <div className="absolute inset-0 bg-black/60 backdrop-blur-[3px]" onClick={resetAndClose} />
             <div
                 role="dialog"
@@ -602,6 +612,7 @@ export const ExcelImportModal = ({ open, onClose }) => {
                     </div>
                 </div>
             </div>
-        </div>
+        </div>,
+        document.body,
     );
 };

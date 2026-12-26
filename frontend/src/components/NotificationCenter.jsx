@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Bell, AlertTriangle, AlertCircle, Info, CheckCircle2, Check } from 'lucide-react';
+import { Bell, AlertTriangle, AlertCircle, Info, CheckCircle2, Check, X } from 'lucide-react';
 import { api } from '../api/client';
 import { getCurrentMonthKey } from '../utils/format';
 import { useApp } from '../contexts/useApp';
@@ -42,6 +42,15 @@ const NotificationCenter = () => {
             cancelled = true;
         };
     }, [dataVersion, open]);
+
+    useEffect(() => {
+        if (!open) return undefined;
+        const onKey = (e) => {
+            if (e.key === 'Escape') setOpen(false);
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [open]);
 
     const readSet = new Set(readIds);
     const merged = [
@@ -111,22 +120,36 @@ const NotificationCenter = () => {
             {open && (
                 <>
                     <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
-                    <div className="fixed sm:absolute right-3 sm:right-0 top-14 sm:top-11 w-[calc(100vw-1.5rem)] sm:w-96 max-h-[75vh] z-50 rounded-2xl liquid-panel overflow-hidden animate-fade-in flex flex-col">
+                    <div
+                        role="dialog"
+                        aria-label="Notifications"
+                        className="fixed sm:absolute right-3 sm:right-0 top-14 sm:top-11 w-[calc(100vw-1.5rem)] sm:w-96 max-h-[75vh] z-50 rounded-2xl liquid-panel overflow-hidden animate-fade-in flex flex-col"
+                    >
                         <div className="flex items-center justify-between px-4 py-3 border-b border-line">
                             <div>
                                 <h3 className="text-sm font-semibold text-t1">Notifications</h3>
-                                <p className="text-[11px] text-t3">Budget pace & upcoming bills</p>
+                                <p className="text-[11px] text-t3">Budget pace & split updates</p>
                             </div>
-                            {unreadCount > 0 && (
+                            <div className="flex items-center gap-2">
+                                {unreadCount > 0 && (
+                                    <button
+                                        type="button"
+                                        onClick={markAllRead}
+                                        className="inline-flex items-center gap-1 text-[11px] font-medium text-teal-500 hover:text-teal-400 cursor-pointer"
+                                    >
+                                        <Check className="w-3.5 h-3.5" />
+                                        Mark read
+                                    </button>
+                                )}
                                 <button
                                     type="button"
-                                    onClick={markAllRead}
-                                    className="inline-flex items-center gap-1 text-[11px] font-medium text-teal-500 hover:text-teal-400 cursor-pointer"
+                                    onClick={() => setOpen(false)}
+                                    className="h-7 w-7 rounded-lg hover:bg-hover flex items-center justify-center text-t3 hover:text-t1 cursor-pointer"
+                                    aria-label="Close notifications"
                                 >
-                                    <Check className="w-3.5 h-3.5" />
-                                    Mark read
+                                    <X className="w-3.5 h-3.5" />
                                 </button>
-                            )}
+                            </div>
                         </div>
 
                         <div className="overflow-y-auto divide-y divide-[var(--border-subtle)] flex-1">
