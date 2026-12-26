@@ -163,7 +163,7 @@ const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const normEmail = (e) => String(e || '').trim().toLowerCase();
 const todayKey = () => new Date().toISOString().slice(0, 10);
 const personKeyOf = (name, email) => (normEmail(email) ? `email:${normEmail(email)}` : `name:${String(name || '').trim().toLowerCase()}`);
-const ok = (data) => ({ data });
+const ok = (data) => Promise.resolve({ data });
 
 function getActor(getSessionUser) {
     const u = getSessionUser?.();
