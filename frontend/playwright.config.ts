@@ -16,7 +16,7 @@ export default defineConfig({
         screenshot: 'only-on-failure',
     },
     webServer: {
-        command: `DB_PATH=/tmp/spendwise-playwright.db NODE_ENV=production PORT=${PORT} node dist-server/index.js`,
+        command: `DB_PATH=/tmp/spendwise-playwright.db NODE_ENV=production PORT=${PORT} node ../backend/dist/main.js`,
         url: `http://127.0.0.1:${PORT}/api/v1/health`,
         reuseExistingServer: !process.env.CI,
         timeout: 30_000,

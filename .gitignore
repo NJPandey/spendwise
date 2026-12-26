@@ -30,8 +30,17 @@ dist-server/
 *.db-wal
 *.db-shm
 
-# Build artifacts, tests, and env
+# Build artifacts, coverage, tests, and env
 dist-pages/
+pages-out/
+coverage/
+frontend/dist/
+frontend/dist-pages/
+frontend/coverage/
+frontend/playwright-report/
+frontend/test-results/
+backend/dist/
+backend/coverage/
 playwright-report/
 test-results/
 .env

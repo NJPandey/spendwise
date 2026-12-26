@@ -338,7 +338,10 @@ export function createApp(
     // Serve built React SPA in production when dist/ exists (works from any cwd)
     const moduleDir = path.dirname(fileURLToPath(import.meta.url));
     const distCandidates = [
+        path.resolve(process.cwd(), 'frontend', 'dist'),
+        path.resolve(process.cwd(), '..', 'frontend', 'dist'),
         path.resolve(process.cwd(), 'dist'),
+        path.resolve(moduleDir, '..', '..', 'frontend', 'dist'),
         path.resolve(moduleDir, '..', 'dist'),
         path.resolve(moduleDir, '..', '..', 'dist'),
     ];

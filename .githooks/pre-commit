@@ -1,0 +1,18 @@
+#!/usr/bin/env sh
+set -eu
+
+echo "▶ [pre-commit] Running fast quality & coverage gates..."
+
+echo "  1/4 Frontend lint..."
+npm run lint
+
+echo "  2/4 Backend typecheck..."
+npm run typecheck
+
+echo "  3/4 Frontend tests + coverage..."
+npm run test:frontend
+
+echo "  4/4 Backend tests + coverage..."
+npm run test:backend
+
+echo "✔ [pre-commit] All checks passed!"

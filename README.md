@@ -1,104 +1,67 @@
 # SpendWise
 
-[![CI / CD Pipeline](https://github.com/NJPandey/spendwise/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/NJPandey/spendwise/actions/workflows/ci-cd.yml)
-[![Version](https://img.shields.io/badge/version-2.0.0-0D9488.svg)](./CHANGELOG.md)
-[![License: MIT](https://img.shields.io/badge/license-MIT-2563EB.svg)](./LICENSE)
+**Enterprise-grade personal finance, liquid monthly budgets, future cashflow planning, Splitwise group sync, and Event Planner** — built as a clean **React 19 + NestJS 12** npm workspaces monorepo.
 
-**Live Demo (GitHub Pages):** https://njpandey.github.io/spendwise/
+- **Live Demo (Docker-built → GitHub Pages):** https://njpandey.github.io/spendwise/
+- **Container Image (GHCR):** `ghcr.io/njpandey/spendwise:latest`
+- **Wiki & Guides:** https://github.com/NJPandey/spendwise/wiki
 
-A responsive personal finance tracker, monthly budget planner, and savings advisor built as a **React 19 + TypeScript Modular Monolith** with persistent SQLite storage.
+## Monorepo Structure
 
----
-
-## Features
-- **Overview**: Liquid-glass hero card showing safe left-to-spend, safe daily pace, MoM delta, horizontal **Wallets** strip (`UPI`, `Card`, `Bank`, `Cash`, `E-Wallet`), spending donut, and recent activity.
-- **Quick-Add Drawer**: 2-tap glossy category picker, preset amount chips (`+100` to `+2500`), wallet pills, live budget-left hint, and progressive details toggle.
-- **Budgets & Bills**: 20 grouped categories (+ custom categories), liquid wave fill gauges, 50/30/20 **Auto-Plan Sliders**, **Copy Last Month**, recurring bill/SIP templates, and atomic mark-paid → linked expense.
-- **Timeline & Table**: Spendee-style day-grouped feed (`Today`, `Yesterday`) with per-day subtotals, switchable table view, debounced search, multi-filters, pagination, and formula-safe CSV export.
-- **Insights & Alerts**: Financial Health Score ring, 50/30/20 balance, 6-month cashflow chart, What-If savings sliders, and Bell Notification Center (`75%`/`90%`/`100%+` caps + upcoming bills).
-- **Dual Themes**: Synced **Midnight Slate (Dark)** and **Porcelain Ice (Light)** modes persisted across sessions.
-- **Portability**: Full v2 JSON backup/restore (backward compatible with legacy v1 arrays), CSV export, and one-click sample data.
-
----
-
-## Enterprise Color System
-| Role | Dark / Light | Purpose |
-| --- | --- | --- |
-| Canvas | `#090E1A` / `#F3F6FA` | Institutional slate/porcelain lowers glare & builds trust |
-| Brand | `#0D9488 → #14B8A6` | Emerald Teal signals growth & calm control |
-| Planning | `#2563EB → #3B82F6` | Royal Cobalt conveys clarity for budgets & charts |
-| Status | `#10B981` / `#F59E0B` / `#F43F5E` | Emerald (positive) · Amber (caution) · Coral Rose (alert) |
-
----
-
-## Architecture
 ```text
-src/                     React 19 + Vite + Tailwind v4 frontend
-  api/client.js          Switches between REST API and browser demo adapter
-  api/localAdapter.js    localStorage persistence for GitHub Pages static demo
-  components/            Liquid UI primitives, badges, drawer, notifications
-  pages/                 Overview, Budgets, Timeline, Insights, Settings
-server/src/              Strict TypeScript modular monolith (Express 5 + Zod 4)
-  db/                    node:sqlite (WAL, foreign keys, migrations, indexes)
-  modules/               categories · expenses · plans · recurring · insights · settings · backup
-server/tests/            Vitest + Supertest API & unit tests
-e2e/                     Playwright E2E tests (Desktop 1440px + Mobile 390px)
+spendwise/
+├── frontend/          # React 19 + Vite 8 + Tailwind CSS v4
+│   ├── src/           # Pages, components, contexts, layouts, API adapters
+│   ├── tests/         # Vitest + React Testing Library (+ v8 coverage)
+│   └── e2e/           # Playwright E2E (Desktop Chrome + Mobile iPhone)
+├── backend/           # NestJS 12 + TypeScript + node:sqlite
+│   ├── src/           # AppModule, main.ts, 10 modular domain packages
+│   └── test/          # Vitest + @nestjs/testing + Supertest (+ v8 coverage)
+├── .githooks/         # Local pre-commit hook (lint, typecheck, tests + coverage)
+├── .github/           # Fast parallel CI/CD, Docker Pages build, security policies
+└── wiki/              # GitHub Wiki documentation source
 ```
 
----
+## Key Features
+- **Multi-User Isolation:** `scrypt` auth + SHA-256 hashed `HttpOnly` sessions with physically separate SQLite DBs per signed-in user (`data/users/<id>.db`). Unauthenticated guests explore a seeded Test Walkthrough.
+- **Daily Tracking & Smart Excel:** Full CRUD, filters, CSV export, multi-sheet `.xlsx` export, and intelligent Excel/CSV import with auto-categorization & duplicate detection.
+- **Budgets & Future Plan:** 50/30/20 auto-planning, recurring templates, Day/Week/Month/Year future expense roadmap with one-click conversion.
+- **Splitwise (`/splits`):** Equal (remainder-safe), exact, percent & share splits; per-share **Verify / Flag** workflow; multi-event minimum-cash-flow settlement calculator.
+- **Event Planner (`/events`):** Templates for Marriage/Wedding, Birthday, Ceremonial/Puja, Kitty Party, Anniversary, Housewarming & Custom occasions with Budgets, Vendors, Guests/RSVP, Checklists, and **Sync to Splitwise**.
+- **Broadcast Notifications & Shareable Reports (`/shared/:token`):** Real-time cross-user Splitwise/Event notifications and read-only share links (WhatsApp, Email, Excel, Print/PDF, expiry, revoke).
 
 ## Quick Start
+
 ```bash
-git clone https://github.com/NJPandey/spendwise.git
-cd spendwise
-npm install
-cp .env.example .env    # Optional configuration
-npm run dev             # API (:4000) + React UI (:5173)
+npm ci                 # Installs both workspaces & enables .githooks/pre-commit
+npm run dev            # NestJS backend (:4000) + React frontend (:5173)
 ```
 
-**Production (single server):**
+## Testing & Coverage
+
 ```bash
-npm run build && npm start   # App + API on http://localhost:4000
+npm run test:backend   # NestJS + API tests with v8 coverage thresholds (70% lines)
+npm run test:frontend  # React + RTL + adapter tests with v8 coverage thresholds (65% lines)
+npm test               # Both suites
+npm run test:e2e       # Playwright Desktop + Mobile E2E
+npm run ci             # Full local CI check (lint + typecheck + coverage + build)
 ```
 
-**Docker:**
+## Docker
+
 ```bash
+# Run full-stack NestJS + React production container
 docker compose up --build
+
+# Or build the exact static GitHub Pages bundle inside Docker
+docker buildx build --target pages-artifact --output type=local,dest=pages-out .
 ```
 
----
+> **Note on GitHub Pages + Docker:** GitHub Pages hosts static HTML/CSS/JS only and cannot execute a live server container. Our CI pipeline compiles the Pages bundle inside a reproducible Docker multi-stage build (`pages-artifact` target) and deploys it to Pages, while publishing the runnable full-stack NestJS + React image to `ghcr.io/njpandey/spendwise:latest`.
 
-## Scripts
-| Command | Purpose |
-| --- | --- |
-| `npm run dev` | Start backend + frontend dev servers |
-| `npm run lint` | ESLint check across frontend |
-| `npm run typecheck` | Strict TypeScript check on backend |
-| `npm test` | Backend unit & API integration tests |
-| `npm run test:components` | React component tests (Testing Library + jsdom) |
-| `npm run test:e2e` | Playwright Chromium E2E tests (desktop + mobile) |
-| `npm run build` | Production client (`dist/`) + server (`dist-server/`) |
-| `npm run build:pages` | Static demo bundle (`dist-pages/`) for GitHub Pages |
-| `npm run ci` | Run lint, typecheck, unit/API, component tests, and build |
-
----
-
-## CI/CD & Environments
-Configured in [`.github/workflows/ci-cd.yml`](./.github/workflows/ci-cd.yml):
-1. **Lint** (`eslint`)
-2. **Typecheck** (`tsc --noEmit`)
-3. **Security & Secret Scan** (`npm audit --omit=dev --audit-level=high` + tracked-secret guard)
-4. **Unit & API Integration Tests** (`vitest` + `supertest`)
-5. **Component Tests** (`vitest` + `jsdom` + Testing Library)
-6. **Build** (`dist/`, `dist-server/`, `dist-pages/` using `staging` environment)
-7. **E2E Tests** (Playwright Chromium — desktop + 390px mobile)
-8. **Docker Build Verification** (`main` only)
-9. **Deploy to GitHub Pages** (`github-pages` environment — free hosting)
-10. **Post-Deploy Live Smoke Test** (verifies deployed URL returns HTTP `200`)
-
-Sensitive credentials belong inside **GitHub Settings → Environments** (`staging`, `github-pages`, `production`), never in source code. For deploying the SQLite backend to Render/Railway/Fly.io, configure `BACKEND_DEPLOY_HOOK_URL` under the `production` environment and trigger `.github/workflows/deploy-backend.yml`.
-
----
-
-## License
-MIT © 2026 [Anjani Pandey](https://github.com/NJPandey)
+## Documentation
+- [ARCHITECTURE.md](./ARCHITECTURE.md) — System design, data isolation & deployment architecture
+- [AGENTS.md](./AGENTS.md) — Repo-specific rules & skills for AI coding agents
+- [SECURITY.md](./SECURITY.md) — Security policy & built-in hardening
+- [CONTRIBUTING.md](./CONTRIBUTING.md) — PR workflow, pre-commit hooks & standards
+- [CHANGELOG.md](./CHANGELOG.md) — Version history
