@@ -33,9 +33,9 @@ test.describe('SpendWise E2E', () => {
         await page.goto('/planner');
         await expect(page.getByText('Paid in full').first()).toBeVisible();
 
-        // 3. Future Plan page (right below Budgets) across Day / Week / Month / Year
+        // 3. Forecast page (right below Budgets) across Day / Week / Month / Year
         await page.goto('/future');
-        await expect(page.getByRole('heading', { name: 'Future Plan' })).toBeVisible();
+        await expect(page.getByRole('heading', { name: 'Forecast' })).toBeVisible();
         await page.getByRole('button', { name: 'Day' }).click();
         await expect(page.getByText('Day Cashflow Projection')).toBeVisible();
         await page.getByRole('button', { name: 'Week' }).click();

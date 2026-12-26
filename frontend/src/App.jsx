@@ -26,6 +26,7 @@ function App() {
                         <Route path="/" element={<Dashboard />} />
                         <Route path="/planner" element={<MonthlyPlanner />} />
                         <Route path="/future" element={<FuturePlanner />} />
+                        <Route path="/forecast" element={<FuturePlanner />} />
                         <Route path="/splits" element={<Splitwise />} />
                         <Route path="/events" element={<EventPlanner />} />
                         <Route path="/add" element={<AddExpense />} />

@@ -184,5 +184,11 @@ export function initCollabSchema(db: AppDatabase): void {
             created_at TEXT NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_shared_reports_creator ON shared_reports(created_by_email, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_shared_reports_active ON shared_reports(revoked, expires_at);
+        CREATE INDEX IF NOT EXISTS idx_split_groups_creator_updated ON split_groups(created_by_email, updated_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_split_shares_member_status ON split_shares(member_id, verification_status);
+        CREATE INDEX IF NOT EXISTS idx_events_creator_date ON events(created_by_email, event_date ASC);
+        CREATE INDEX IF NOT EXISTS idx_event_guests_event_rsvp ON event_guests(event_id, rsvp_status);
+        CREATE INDEX IF NOT EXISTS idx_event_tasks_event_completed ON event_tasks(event_id, completed, priority);
     `);
 }
