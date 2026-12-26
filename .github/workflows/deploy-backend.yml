@@ -1,0 +1,29 @@
+name: Deploy Full-Stack Backend (Optional)
+
+# Optional manual workflow for deploying the Node/TypeScript + SQLite backend
+# to a container host (Render, Railway, Fly.io, VPS) using GitHub Environment secrets.
+# Configure secrets inside: Settings -> Environments -> production
+#   - BACKEND_DEPLOY_HOOK_URL : Provider webhook URL to trigger redeployment
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy-backend:
+    name: Trigger Backend Deploy Hook
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Validate configured deploy hook secret
+        env:
+          HOOK_URL: ${{ secrets.BACKEND_DEPLOY_HOOK_URL }}
+        run: |
+          if [ -z "$HOOK_URL" ]; then
+            echo "Set BACKEND_DEPLOY_HOOK_URL in GitHub Environment 'production' secrets before running."
+            exit 1
+          fi
+          curl -fsSL -X POST "$HOOK_URL"
+          echo "Backend deploy triggered successfully."

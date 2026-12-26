@@ -1,0 +1,125 @@
+import { localApi } from './localAdapter';
+
+const API_BASE = import.meta.env.VITE_API_BASE_URL || '/api/v1';
+const IS_DEMO_MODE = import.meta.env.VITE_DEMO_MODE === 'true';
+
+export class ApiError extends Error {
+    constructor(message, status, code, details) {
+        super(message);
+        this.name = 'ApiError';
+        this.status = status;
+        this.code = code;
+        this.details = details;
+    }
+}
+
+async function request(path, options = {}) {
+    const res = await fetch(`${API_BASE}${path}`, {
+        headers: {
+            ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+            ...options.headers,
+        },
+        ...options,
+    });
+
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+        if (!res.ok) {
+            throw new ApiError(`Request failed (${res.status})`, res.status, 'HTTP_ERROR');
+        }
+        return res.text();
+    }
+
+    const payload = await res.json();
+    if (!res.ok) {
+        const err = payload?.error || {};
+        throw new ApiError(
+            err.message || `Request failed (${res.status})`,
+            res.status,
+            err.code || 'API_ERROR',
+            err.details,
+        );
+    }
+    return payload;
+}
+
+function toQueryString(params = {}) {
+    const sp = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) {
+        if (v !== undefined && v !== null && v !== '') {
+            sp.set(k, String(v));
+        }
+    }
+    const str = sp.toString();
+    return str ? `?${str}` : '';
+}
+
+const restApi = {
+    health: () => request('/health'),
+
+    categories: {
+        list: () => request('/categories'),
+        create: (data) => request('/categories', { method: 'POST', body: JSON.stringify(data) }),
+        update: (id, data) => request(`/categories/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(data) }),
+        remove: (id) => request(`/categories/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    },
+
+    expenses: {
+        list: (params) => request(`/expenses${toQueryString(params)}`),
+        get: (id) => request(`/expenses/${encodeURIComponent(id)}`),
+        create: (data) => request('/expenses', { method: 'POST', body: JSON.stringify(data) }),
+        update: (id, data) => request(`/expenses/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(data) }),
+        remove: (id) => request(`/expenses/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+        exportCsvUrl: (params) => `${API_BASE}/expenses/export/csv${toQueryString(params)}`,
+    },
+
+    plans: {
+        get: (monthKey) => request(`/plans/${encodeURIComponent(monthKey)}`),
+        save: (monthKey, data) => request(`/plans/${encodeURIComponent(monthKey)}`, { method: 'PUT', body: JSON.stringify(data) }),
+        autoPlan: (monthKey, data) => request(`/plans/${encodeURIComponent(monthKey)}/auto-plan`, { method: 'POST', body: JSON.stringify(data) }),
+        copyPrevious: (monthKey) => request(`/plans/${encodeURIComponent(monthKey)}/copy-previous`, { method: 'POST' }),
+        applyRecurring: (monthKey) => request(`/plans/${encodeURIComponent(monthKey)}/apply-recurring`, { method: 'POST' }),
+        addItem: (monthKey, data) => request(`/plans/${encodeURIComponent(monthKey)}/items`, { method: 'POST', body: JSON.stringify(data) }),
+        updateItem: (monthKey, itemId, data) =>
+            request(`/plans/${encodeURIComponent(monthKey)}/items/${encodeURIComponent(itemId)}`, {
+                method: 'PATCH',
+                body: JSON.stringify(data),
+            }),
+        markPaid: (monthKey, itemId, data) =>
+            request(`/plans/${encodeURIComponent(monthKey)}/items/${encodeURIComponent(itemId)}/mark-paid`, {
+                method: 'POST',
+                body: JSON.stringify(data),
+            }),
+        removeItem: (monthKey, itemId) =>
+            request(`/plans/${encodeURIComponent(monthKey)}/items/${encodeURIComponent(itemId)}`, { method: 'DELETE' }),
+    },
+
+    recurring: {
+        list: () => request('/recurring'),
+        create: (data) => request('/recurring', { method: 'POST', body: JSON.stringify(data) }),
+        update: (id, data) => request(`/recurring/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(data) }),
+        remove: (id) => request(`/recurring/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    },
+
+    insights: {
+        dashboard: (month) => request(`/insights/dashboard${toQueryString({ month })}`),
+        report: (month) => request(`/insights${toQueryString({ month })}`),
+        wallets: (month) => request(`/insights/wallets${toQueryString({ month })}`),
+        notifications: (month) => request(`/insights/notifications${toQueryString({ month })}`),
+    },
+
+    settings: {
+        get: () => request('/settings'),
+        update: (data) => request('/settings', { method: 'PUT', body: JSON.stringify(data) }),
+    },
+
+    backup: {
+        stats: () => request('/backup/stats'),
+        exportAll: () => request('/backup/export'),
+        importAll: (payload) => request('/backup/import', { method: 'POST', body: JSON.stringify(payload) }),
+        resetAll: () => request('/backup/reset', { method: 'POST' }),
+        seedDemo: () => request('/backup/seed-demo', { method: 'POST' }),
+    },
+};
+
+export const api = IS_DEMO_MODE ? localApi : restApi;

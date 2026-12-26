@@ -1,0 +1,15 @@
+services:
+  spendwise:
+    build: .
+    ports:
+      - "4000:4000"
+    environment:
+      - NODE_ENV=production
+      - PORT=4000
+      - DB_PATH=/app/data/spendwise.db
+    volumes:
+      - spendwise_data:/app/data
+    restart: unless-stopped
+
+volumes:
+  spendwise_data:
