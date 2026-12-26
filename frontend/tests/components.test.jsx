@@ -2,13 +2,13 @@ import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import Button from '../components/ui/Button';
-import Toggle from '../components/ui/Toggle';
-import Breadcrumbs from '../components/ui/Breadcrumbs';
-import LiquidProgress from '../components/ui/LiquidProgress';
-import SegmentedControl from '../components/ui/SegmentedControl';
-import MonthSelector from '../components/MonthSelector';
-import CategoryBadge from '../components/CategoryBadge';
+import Button from '../src/components/ui/Button';
+import Toggle from '../src/components/ui/Toggle';
+import Breadcrumbs from '../src/components/ui/Breadcrumbs';
+import LiquidProgress from '../src/components/ui/LiquidProgress';
+import SegmentedControl from '../src/components/ui/SegmentedControl';
+import MonthSelector from '../src/components/MonthSelector';
+import CategoryBadge from '../src/components/CategoryBadge';
 
 describe('UI Components', () => {
     it('Button handles click, pill styling, and disabled loading state', () => {

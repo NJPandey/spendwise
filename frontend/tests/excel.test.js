@@ -6,8 +6,8 @@ import {
     parseSmartAmount,
     parseSmartDate,
     transformRowsForImport,
-} from '../utils/excel';
-import { DEFAULT_CATEGORIES } from '../utils/constants';
+} from '../src/utils/excel';
+import { DEFAULT_CATEGORIES } from '../src/utils/constants';
 
 describe('Excel Intelligent Import Engine', () => {
     it('parses dates across ISO, DMY, MDY, text months, and Excel serial numbers', () => {
