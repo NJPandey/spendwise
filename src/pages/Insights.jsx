@@ -56,7 +56,13 @@ const Insights = () => {
     }, [monthKey, notify]);
 
     useEffect(() => {
-        loadReport();
+        let cancelled = false;
+        Promise.resolve().then(() => {
+            if (!cancelled) loadReport();
+        });
+        return () => {
+            cancelled = true;
+        };
     }, [loadReport, dataVersion]);
 
     const sim = useMemo(() => {

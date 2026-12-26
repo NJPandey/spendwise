@@ -60,7 +60,13 @@ const Dashboard = () => {
     }, [monthKey, notify]);
 
     useEffect(() => {
-        loadDashboard();
+        let cancelled = false;
+        Promise.resolve().then(() => {
+            if (!cancelled) loadDashboard();
+        });
+        return () => {
+            cancelled = true;
+        };
     }, [loadDashboard, dataVersion]);
 
     const handleLoadDemo = async () => {

@@ -101,7 +101,13 @@ const ExpensesList = () => {
     }, [debouncedSearch, filterMonth, filterCategory, filterGroup, filterPayment, sortOption, page, viewMode, notify]);
 
     useEffect(() => {
-        loadExpenses();
+        let cancelled = false;
+        Promise.resolve().then(() => {
+            if (!cancelled) loadExpenses();
+        });
+        return () => {
+            cancelled = true;
+        };
     }, [loadExpenses, dataVersion]);
 
     const groupedByDay = useMemo(() => {

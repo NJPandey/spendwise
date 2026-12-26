@@ -85,7 +85,13 @@ export const AppProvider = ({ children }) => {
     }, []);
 
     useEffect(() => {
-        loadBootstrap();
+        let cancelled = false;
+        Promise.resolve().then(() => {
+            if (!cancelled) loadBootstrap();
+        });
+        return () => {
+            cancelled = true;
+        };
     }, [loadBootstrap]);
 
     const refreshCategories = useCallback(async () => {
