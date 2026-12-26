@@ -54,7 +54,7 @@ test.describe('SpendWise E2E', () => {
 
         // 4. Budgets page + Paid in full fixed rent + Bill toggle
         await page.goto('/planner');
-        await expect(page.getByText('Paid in full')).toBeVisible();
+        await expect(page.getByText('Paid in full').first()).toBeVisible();
         const budgetOverflow = await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1);
         expect(budgetOverflow).toBeTruthy();
 
