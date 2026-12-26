@@ -64,7 +64,7 @@ test.describe('SpendWise E2E', () => {
         await page.getByRole('button', { name: 'Day' }).click();
         await expect(page.getByText('Day Cashflow Projection')).toBeVisible();
         await page.getByRole('button', { name: 'Week' }).click();
-        await expect(page.getByText('This Week')).toBeVisible();
+        await expect(page.getByText('This Week', { exact: true }).first()).toBeVisible();
         await page.getByRole('button', { name: 'Year' }).click();
         await expect(page.getByText(/Annual Roadmap/i).first()).toBeVisible();
         const futureOverflow = await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1);
