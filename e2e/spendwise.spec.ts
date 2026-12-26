@@ -43,7 +43,16 @@ test.describe('SpendWise E2E', () => {
         await page.getByRole('button', { name: 'Year' }).click();
         await expect(page.getByText(/Annual Roadmap/i).first()).toBeVisible();
 
-        // 4. Timeline search + Import Excel modal opens cleanly
+        // 4. Splitwise & Event Planner in Walkthrough mode
+        await page.goto('/splits');
+        await expect(page.getByRole('heading', { name: 'Splitwise' })).toBeVisible();
+        await expect(page.getByText('Goa Friends Trip').first()).toBeVisible();
+
+        await page.goto('/events');
+        await expect(page.getByRole('heading', { name: 'Event Planner' })).toBeVisible();
+        await expect(page.getByText('Mehta-Sharma Wedding Plan').first()).toBeVisible();
+
+        // 5. Timeline search + Import Excel modal opens cleanly
         await page.goto('/expenses');
         await expect(page.getByText('Morning Espresso')).toBeVisible();
         await page.getByRole('button', { name: 'Import Excel' }).click();

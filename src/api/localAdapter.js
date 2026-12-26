@@ -1,5 +1,6 @@
 import { CATEGORY_GROUPS, DEFAULT_CATEGORIES, GROUP_ORDER, normalizeCategoryId } from '../utils/constants';
 import { getCurrentMonthKey, getTodayKey, shiftMonthKey } from '../utils/format';
+import { createLocalCollabApi } from './localCollabAdapter';
 
 const LIVE_STORAGE_KEY = 'spendwise_live_state_v3';
 const DEMO_STORAGE_KEY = 'spendwise_demo_state_v3';
@@ -1183,4 +1184,11 @@ export const localApi = {
             return ok({ seeded: true });
         },
     },
+    ...createLocalCollabApi(() => {
+        const s = getLocalSession();
+        if (!s) return null;
+        const users = getLocalAuthUsers();
+        const u = users.find((x) => x.id === s.userId);
+        return u ? toLocalUserDto(u) : null;
+    }),
 };

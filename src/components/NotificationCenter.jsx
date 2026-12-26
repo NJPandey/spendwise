@@ -19,6 +19,7 @@ const NotificationCenter = () => {
     const { dataVersion } = useApp();
     const [open, setOpen] = useState(false);
     const [alerts, setAlerts] = useState([]);
+    const [collabNotifs, setCollabNotifs] = useState([]);
     const [readIds, setReadIds] = useState(() => {
         try {
             return JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
@@ -28,14 +29,34 @@ const NotificationCenter = () => {
     });
 
     useEffect(() => {
+        let cancelled = false;
         api.insights
             .notifications(getCurrentMonthKey())
-            .then((res) => setAlerts(res.data || []))
+            .then((res) => { if (!cancelled) setAlerts(res.data || []); })
             .catch(() => {});
-    }, [dataVersion]);
+        api.collabNotifications
+            .list()
+            .then((res) => { if (!cancelled) setCollabNotifs(res.data || []); })
+            .catch(() => {});
+        return () => {
+            cancelled = true;
+        };
+    }, [dataVersion, open]);
 
     const readSet = new Set(readIds);
-    const unreadCount = alerts.filter((a) => !readSet.has(a.id)).length;
+    const merged = [
+        ...collabNotifs.map((n) => ({
+            ...n,
+            isCollab: true,
+            isUnread: !n.isRead,
+        })),
+        ...alerts.map((a) => ({
+            ...a,
+            isCollab: false,
+            isUnread: !readSet.has(a.id),
+        })),
+    ];
+    const unreadCount = merged.filter((item) => item.isUnread).length;
 
     const markAllRead = () => {
         const next = alerts.map((a) => a.id);
@@ -45,11 +66,24 @@ const NotificationCenter = () => {
         } catch {
             // ignore storage errors
         }
+        api.collabNotifications
+            .markAllRead()
+            .then(() => setCollabNotifs((prev) => prev.map((n) => ({ ...n, isRead: true }))))
+            .catch(() => {});
     };
 
-    const markOneRead = (id) => {
-        if (readSet.has(id)) return;
-        const next = [...readIds, id];
+    const markOneRead = (item) => {
+        if (item.isCollab) {
+            if (!item.isRead) {
+                api.collabNotifications
+                    .markRead(item.id)
+                    .then(() => setCollabNotifs((prev) => prev.map((n) => (n.id === item.id ? { ...n, isRead: true } : n))))
+                    .catch(() => {});
+            }
+            return;
+        }
+        if (readSet.has(item.id)) return;
+        const next = [...readIds, item.id];
         setReadIds(next);
         try {
             localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
@@ -96,21 +130,21 @@ const NotificationCenter = () => {
                         </div>
 
                         <div className="overflow-y-auto divide-y divide-[var(--border-subtle)] flex-1">
-                            {alerts.length === 0 ? (
+                            {merged.length === 0 ? (
                                 <div className="px-5 py-10 text-center text-xs text-t3">
-                                    All caught up! No budget warnings or urgent bills.
+                                    All caught up! No budget warnings or split updates.
                                 </div>
                             ) : (
-                                alerts.map((a) => {
+                                merged.map((a) => {
                                     const meta = LEVEL_META[a.level] || LEVEL_META.info;
                                     const Icon = meta.icon;
-                                    const isUnread = !readSet.has(a.id);
+                                    const isUnread = a.isUnread;
                                     return (
                                         <Link
-                                            key={a.id}
-                                            to={a.actionPath}
+                                            key={`${a.isCollab ? 'c' : 'a'}-${a.id}`}
+                                            to={a.actionPath || '/splits'}
                                             onClick={() => {
-                                                markOneRead(a.id);
+                                                markOneRead(a);
                                                 setOpen(false);
                                             }}
                                             className={cn(
@@ -128,7 +162,7 @@ const NotificationCenter = () => {
                                                 </div>
                                                 <p className="text-[11px] text-t2 mt-0.5 leading-relaxed">{a.message}</p>
                                                 <span className="inline-block mt-1.5 text-[11px] font-medium text-teal-500">
-                                                    {a.actionLabel} →
+                                                    {a.actionLabel || 'View'} →
                                                 </span>
                                             </div>
                                         </Link>

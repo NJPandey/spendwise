@@ -6,6 +6,8 @@ import {
     CalendarRange,
     CalendarClock,
     Sparkles,
+    Users,
+    PartyPopper,
     Settings,
     Plus,
     Sun,
@@ -28,12 +30,14 @@ const PRIMARY_NAV = [
     { icon: LayoutGrid, label: 'Overview', path: '/' },
     { icon: PieChart, label: 'Budgets', path: '/planner' },
     { icon: CalendarRange, label: 'Future Plan', path: '/future' },
+    { icon: Users, label: 'Splitwise', path: '/splits' },
+    { icon: PartyPopper, label: 'Events', path: '/events' },
     { icon: CalendarClock, label: 'Timeline', path: '/expenses' },
     { icon: Sparkles, label: 'Insights', path: '/insights' },
 ];
 
 const MOBILE_NAV_LEFT = PRIMARY_NAV.slice(0, 2); // Overview, Budgets
-const MOBILE_NAV_RIGHT = [PRIMARY_NAV[2], PRIMARY_NAV[3]]; // Future Plan, Timeline
+const MOBILE_NAV_RIGHT = [PRIMARY_NAV[3], PRIMARY_NAV[5]]; // Splitwise, Timeline
 
 const isRouteActive = (pathname, path) =>
     path === '/'
@@ -215,6 +219,16 @@ const AppLayout = () => {
                             </div>
                         )}
 
+                        <NavLink
+                            to="/events"
+                            className={cn(
+                                'md:hidden h-8 w-8 rounded-xl border border-line bg-field hover:bg-hover flex items-center justify-center shrink-0',
+                                location.pathname.startsWith('/events') ? 'text-teal-500' : 'text-t2 hover:text-t1',
+                            )}
+                            aria-label="Events"
+                        >
+                            <PartyPopper className="w-4 h-4" />
+                        </NavLink>
                         <NavLink
                             to="/insights"
                             className={cn(
