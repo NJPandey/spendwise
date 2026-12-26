@@ -25,7 +25,7 @@
   --bg-canvas: #090E1A;
   --bg-subtle: rgba(15, 23, 38, 0.72);
   --surface-glass: rgba(16, 24, 40, 0.72);
-  --surface-elevated: rgba(15, 23, 38, 0.94);
+  --surface-elevated: rgba(13, 20, 35, 0.98);
   --surface-solid: #111927;
   --surface-input: rgba(9, 14, 26, 0.72);
   --surface-hover: rgba(255, 255, 255, 0.045);
@@ -57,7 +57,7 @@
   --bg-canvas: #F3F6FA;
   --bg-subtle: rgba(255, 255, 255, 0.74);
   --surface-glass: rgba(255, 255, 255, 0.80);
-  --surface-elevated: rgba(255, 255, 255, 0.94);
+  --surface-elevated: rgba(255, 255, 255, 0.98);
   --surface-solid: #FFFFFF;
   --surface-input: rgba(241, 245, 249, 0.85);
   --surface-hover: rgba(15, 23, 42, 0.04);

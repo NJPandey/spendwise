@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { X, ChevronDown, Trash2 } from 'lucide-react';
 import Button from './ui/Button';
 import Input from './ui/Input';
@@ -319,8 +320,8 @@ export const ExpenseDrawer = ({ open, initialData, onClose }) => {
     if (!open) return null;
     const isEdit = Boolean(initialData?.id);
 
-    return (
-        <div className="fixed inset-0 z-[100] flex justify-end items-end md:items-stretch">
+    return createPortal(
+        <div className="fixed inset-0 z-[120] flex justify-end items-end md:items-stretch">
             <div
                 className="absolute inset-0 bg-black/55 backdrop-blur-[3px] animate-fade-in"
                 onClick={onClose}
@@ -346,6 +347,7 @@ export const ExpenseDrawer = ({ open, initialData, onClose }) => {
                 </div>
                 <ExpenseDrawerForm key={initialData?.id || 'new'} initialData={initialData} onClose={onClose} />
             </div>
-        </div>
+        </div>,
+        document.body,
     );
 };

@@ -233,12 +233,12 @@ const ExpensesList = () => {
                     </Button>
                     <Button pill variant="outline" size="sm" onClick={handleExportXlsx} isLoading={exportingXlsx}>
                         <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-500" />
-                        Excel
+                        Export Excel
                     </Button>
                     <a href={csvUrl} download>
                         <Button pill variant="outline" size="sm">
                             <Download className="w-3.5 h-3.5" />
-                            CSV
+                            Export CSV
                         </Button>
                     </a>
                     <Button pill size="sm" onClick={() => openExpenseDrawer(null)}>

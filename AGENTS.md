@@ -49,6 +49,14 @@ npm run build:pages      # Build static GitHub Pages bundle (frontend/dist-pages
 npm run ci               # Full local gate mirroring CI
 ```
 
+## Antigravity Repo-Level Rules & Skills
+- Directory rules: `AGENTS.md` (root), `frontend/AGENTS.md`, `backend/AGENTS.md`
+- On-demand skills (`.agents/skills/`):
+  - `add-feature-dual-mode` — SQLite + GitHub Pages static parity checklist
+  - `run-quality-gates` — Lint, typecheck, coverage, security audit & E2E
+  - `deploy-and-verify` — PR, CI/CD, Docker-built Pages, GHCR image & live QA
+  - `security-and-isolation` — Auth, DB-per-user isolation & export hygiene
+
 ## Repo Workflow Rules
 - Always branch from `main` and open a Pull Request (never bypass the `Protect main` ruleset).
 - Do not disable pre-commit hooks (`--no-verify`) unless explicitly requested.

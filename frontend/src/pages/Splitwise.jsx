@@ -63,6 +63,7 @@ const Splitwise = () => {
     const [showAddExpense, setShowAddExpense] = useState(false);
     const [showSettleModal, setShowSettleModal] = useState(false);
     const [showShareModal, setShowShareModal] = useState(false);
+    const [shareScope, setShareScope] = useState('group');
     const [showAddMember, setShowAddMember] = useState(false);
 
     // Forms
@@ -297,7 +298,7 @@ const Splitwise = () => {
     };
 
     const sharePayload = useMemo(() => {
-        if (showMultiSettle && preview) {
+        if (shareScope === 'multi' && preview) {
             return {
                 currency: settings.currency || 'INR',
                 totalIncluded: preview.totalIncluded,
@@ -314,7 +315,7 @@ const Splitwise = () => {
             balances: activeGroup.balances,
             transfers: activeGroup.transfers,
         };
-    }, [showMultiSettle, preview, activeGroup, settings.currency]);
+    }, [shareScope, preview, activeGroup, settings.currency]);
 
     const excelRows = useMemo(() => {
         if (!activeGroup) return [];
@@ -428,7 +429,15 @@ const Splitwise = () => {
                                 <span className="text-t2">
                                     Included <strong>{preview.expenseCount}</strong> expenses totaling <strong>{fmtMoney(preview.totalIncluded)}</strong>
                                 </span>
-                                <Button pill variant="outline" size="sm" onClick={() => setShowShareModal(true)}>
+                                <Button
+                                    pill
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() => {
+                                        setShareScope('multi');
+                                        setShowShareModal(true);
+                                    }}
+                                >
                                     <Share2 className="w-3.5 h-3.5" />
                                     Share Result
                                 </Button>
@@ -489,7 +498,7 @@ const Splitwise = () => {
                                                 <span className="mr-1.5">{typeMeta.emoji}</span>
                                                 {g.name}
                                             </p>
-                                            <p className="text-[11px] text-t3 mt-0.5">{g.members.length} members · {g.expenses.length} expenses</p>
+                                            <p className="text-[11px] text-t3 mt-0.5">{g.members.length} member{g.members.length === 1 ? '' : 's'} · {g.expenses.length} expense{g.expenses.length === 1 ? '' : 's'}</p>
                                         </div>
                                         <span className="text-sm font-bold text-t1 tabular-nums shrink-0">{fmtMoney(g.totalSpent, g.currency)}</span>
                                     </div>
@@ -528,7 +537,15 @@ const Splitwise = () => {
                                         <Button pill variant="outline" size="sm" onClick={() => openSettle()}>
                                             <HandCoins className="w-3.5 h-3.5" /> Settle Up
                                         </Button>
-                                        <Button pill variant="outline" size="sm" onClick={() => setShowShareModal(true)}>
+                                        <Button
+                                            pill
+                                            variant="outline"
+                                            size="sm"
+                                            onClick={() => {
+                                                setShareScope('group');
+                                                setShowShareModal(true);
+                                            }}
+                                        >
                                             <Share2 className="w-3.5 h-3.5" /> Share
                                         </Button>
                                         <button
@@ -561,6 +578,7 @@ const Splitwise = () => {
                                                     <button
                                                         type="button"
                                                         onClick={() => openSettle(t)}
+                                                        aria-label={`Settle ${fmtMoney(t.amount, activeGroup.currency)} from ${t.fromName} to ${t.toName}`}
                                                         className="font-bold text-teal-500 hover:underline tabular-nums cursor-pointer shrink-0"
                                                     >
                                                         {fmtMoney(t.amount, activeGroup.currency)}
@@ -887,7 +905,7 @@ const Splitwise = () => {
                 open={showShareModal}
                 onClose={() => setShowShareModal(false)}
                 reportType="split_settlement"
-                title={showMultiSettle ? 'Multi-Event Settlement Summary' : `${activeGroup?.name || 'Split'} Settlement Report`}
+                title={shareScope === 'multi' ? 'Multi-Event Settlement Summary' : `${activeGroup?.name || 'Split'} Settlement Report`}
                 subtitle="Read-only balances & simplified transfers"
                 payload={sharePayload}
                 excelRows={excelRows}
