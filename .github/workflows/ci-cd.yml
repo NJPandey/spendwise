@@ -108,7 +108,7 @@ jobs:
           VITE_BASE_PATH: /${{ github.event.repository.name }}/
           VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || '' }}
         run: npm run build:pages
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: fullstack-build
           path: |
@@ -138,7 +138,7 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: Run Playwright E2E suite
         run: npm run test:e2e
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: playwright-report
@@ -176,7 +176,7 @@ jobs:
     steps:
       - name: Deploy artifact to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
 
   post-deploy-smoke:
     name: 10. Post-Deploy Live Smoke Test
