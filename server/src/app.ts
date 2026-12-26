@@ -6,7 +6,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import compression from 'compression';
 import type { AppConfig } from './config/env.js';
-import type { AppDatabase } from './db/connection.js';
+import { createDatabase, type AppDatabase } from './db/connection.js';
 import { runMigrations } from './db/migrations.js';
 import { seedDatabase } from './db/seed.js';
 import { errorHandler, sendOk } from './shared/http.js';
@@ -32,6 +32,9 @@ import { FutureService } from './modules/future/future.service.js';
 import { createFutureRouter } from './modules/future/future.routes.js';
 import { BackupService } from './modules/backup/backup.service.js';
 import { createBackupRouter } from './modules/backup/backup.routes.js';
+import { AuthRepository } from './modules/auth/auth.repository.js';
+import { AuthService } from './modules/auth/auth.service.js';
+import { createAuthRouter, extractSessionToken } from './modules/auth/auth.routes.js';
 
 export interface WorkspaceServices {
     categories: CategoriesService;
@@ -50,7 +53,7 @@ interface WorkspaceBundle {
     router: express.Router;
 }
 
-function buildWorkspace(db: AppDatabase, mode: 'live' | 'demo'): WorkspaceBundle {
+function buildWorkspace(db: AppDatabase, mode: 'live' | 'demo' | 'user'): WorkspaceBundle {
     runMigrations(db);
     seedDatabase(db);
 
@@ -116,16 +119,30 @@ function buildWorkspace(db: AppDatabase, mode: 'live' | 'demo'): WorkspaceBundle
     };
 }
 
+export interface CreateAppOptions {
+    authDb?: AppDatabase | null;
+    /** When true, unauthenticated requests route to the seeded Test Data walkthrough sandbox. */
+    guestDemoDefault?: boolean;
+}
+
 export interface AppContext {
     app: Express;
     db: AppDatabase;
     demoDb: AppDatabase | null;
+    authDb: AppDatabase | null;
+    authService: AuthService | null;
     services: WorkspaceServices;
+    closeUserWorkspaces: () => void;
 }
 
-export function createApp(db: AppDatabase, config: AppConfig, demoDb?: AppDatabase | null): AppContext {
+export function createApp(
+    db: AppDatabase,
+    config: AppConfig,
+    demoDb?: AppDatabase | null,
+    options: CreateAppOptions = {},
+): AppContext {
     const live = buildWorkspace(db, 'live');
-    let demoBundle: WorkspaceBundle | null = demoDb ? buildWorkspace(demoDb, 'demo') : null;
+    const demoBundle: WorkspaceBundle | null = demoDb ? buildWorkspace(demoDb, 'demo') : null;
     let demoInitialized = false;
 
     const ensureDemoReady = (): WorkspaceBundle => {
@@ -140,7 +157,73 @@ export function createApp(db: AppDatabase, config: AppConfig, demoDb?: AppDataba
         return demoBundle;
     };
 
-    const resolveMode = (req: Request): 'live' | 'demo' => {
+    // Physically isolated SQLite database per registered user
+    const userWorkspaces = new Map<string, WorkspaceBundle>();
+    const safeUserId = (userId: string) => userId.replace(/[^a-zA-Z0-9_-]/g, '');
+    const getUserDbPath = (userId: string) =>
+        config.usersDbDir === ':memory:'
+            ? ':memory:'
+            : path.join(config.usersDbDir, `${safeUserId(userId)}.db`);
+
+    const getUserWorkspace = (userId: string): WorkspaceBundle => {
+        const existing = userWorkspaces.get(userId);
+        if (existing) return existing;
+        const userDb = createDatabase(getUserDbPath(userId));
+        const bundle = buildWorkspace(userDb, 'user');
+        userWorkspaces.set(userId, bundle);
+        return bundle;
+    };
+
+    const removeUserWorkspace = (userId: string) => {
+        const existing = userWorkspaces.get(userId);
+        if (existing) {
+            try {
+                existing.db.close();
+            } catch {
+                // ignore
+            }
+            userWorkspaces.delete(userId);
+        }
+        if (config.usersDbDir !== ':memory:') {
+            const dbFile = getUserDbPath(userId);
+            for (const suffix of ['', '-wal', '-shm']) {
+                try {
+                    const target = `${dbFile}${suffix}`;
+                    if (fs.existsSync(target)) fs.unlinkSync(target);
+                } catch {
+                    // ignore
+                }
+            }
+        }
+    };
+
+    const closeUserWorkspaces = () => {
+        for (const [, bundle] of userWorkspaces) {
+            try {
+                bundle.db.close();
+            } catch {
+                // ignore
+            }
+        }
+        userWorkspaces.clear();
+    };
+
+    let authService: AuthService | null = null;
+    const authDb = options.authDb ?? null;
+    if (authDb) {
+        const authRepo = new AuthRepository(authDb);
+        authService = new AuthService(authRepo, {
+            onUserCreated: (userId) => {
+                // Pre-create clean empty database for new user immediately on signup
+                getUserWorkspace(userId);
+            },
+            onUserDeleted: (userId) => {
+                removeUserWorkspace(userId);
+            },
+        });
+    }
+
+    const resolveHeaderMode = (req: Request): 'live' | 'demo' => {
         const headerVal = String(req.headers['x-spendwise-mode'] ?? '').toLowerCase();
         const queryVal = String(req.query.workspace ?? '').toLowerCase();
         return headerVal === 'demo' || queryVal === 'demo' ? 'demo' : 'live';
@@ -159,14 +242,42 @@ export function createApp(db: AppDatabase, config: AppConfig, demoDb?: AppDataba
     app.use(
         cors({
             origin: config.corsOrigin,
-            credentials: false,
-            allowedHeaders: ['Content-Type', 'X-SpendWise-Mode'],
+            credentials: true,
+            allowedHeaders: ['Content-Type', 'Authorization', 'X-SpendWise-Mode'],
         }),
     );
     app.use(express.json({ limit: config.jsonBodyLimit }));
 
+    // Central authentication & session management endpoints
+    if (authService) {
+        app.use(
+            '/api/v1/auth',
+            createAuthRouter(authService, {
+                isProd: config.env === 'production',
+                enableRateLimit: config.env !== 'test',
+            }),
+        );
+    }
+
+    // Tenant routing middleware:
+    // - Signed-in user => ALWAYS their private isolated SQLite DB (no demo access)
+    // - Guest (not signed in) => Test Data walkthrough sandbox (when guestDemoDefault is true)
     app.use('/api/v1', (req: Request, res: Response, next) => {
-        const target = resolveMode(req) === 'demo' && demoBundle ? ensureDemoReady() : live;
+        if (authService) {
+            const sessionCtx = authService.authenticateToken(extractSessionToken(req));
+            if (sessionCtx) {
+                const userBundle = getUserWorkspace(sessionCtx.user.id);
+                res.setHeader('X-SpendWise-Mode', 'user');
+                return userBundle.router(req, res, next);
+            }
+            if (options.guestDemoDefault && demoBundle) {
+                const demo = ensureDemoReady();
+                res.setHeader('X-SpendWise-Mode', 'guest-demo');
+                return demo.router(req, res, next);
+            }
+        }
+
+        const target = resolveHeaderMode(req) === 'demo' && demoBundle ? ensureDemoReady() : live;
         res.setHeader('X-SpendWise-Mode', target === demoBundle ? 'demo' : 'live');
         target.router(req, res, next);
     });
@@ -192,6 +303,9 @@ export function createApp(db: AppDatabase, config: AppConfig, demoDb?: AppDataba
         app,
         db,
         demoDb: demoBundle?.db ?? null,
+        authDb,
+        authService,
         services: live.services,
+        closeUserWorkspaces,
     };
 }

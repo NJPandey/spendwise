@@ -19,6 +19,7 @@ export class ApiError extends Error {
 async function request(path, options = {}) {
     const mode = getLocalDataMode();
     const res = await fetch(`${API_BASE}${path}`, {
+        credentials: 'include',
         headers: {
             'X-SpendWise-Mode': mode,
             ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
@@ -60,6 +61,19 @@ function toQueryString(params = {}) {
 }
 
 const restApi = {
+    auth: {
+        me: () => request('/auth/me'),
+        signup: (data) => request('/auth/signup', { method: 'POST', body: JSON.stringify(data) }),
+        signin: (data) => request('/auth/signin', { method: 'POST', body: JSON.stringify(data) }),
+        signout: () => request('/auth/signout', { method: 'POST' }),
+        updateProfile: (data) => request('/auth/profile', { method: 'PATCH', body: JSON.stringify(data) }),
+        changePassword: (data) => request('/auth/change-password', { method: 'POST', body: JSON.stringify(data) }),
+        sessions: () => request('/auth/sessions'),
+        revokeSession: (id) => request(`/auth/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+        signoutOthers: () => request('/auth/signout-others', { method: 'POST' }),
+        deleteAccount: (data) => request('/auth/account', { method: 'DELETE', body: JSON.stringify(data) }),
+    },
+
     health: () => request('/health'),
 
     categories: {
