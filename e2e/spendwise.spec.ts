@@ -108,7 +108,7 @@ test.describe('SpendWise E2E', () => {
 
         // 8. Theme toggle persists & Account tab renders active session
         await page.goto('/settings?tab=account');
-        await expect(page.getByText(/Active Sessions/i)).toBeVisible();
+        await expect(page.getByRole('heading', { name: /Active Sessions/i })).toBeVisible();
         await page.goto('/settings?tab=appearance');
         await page.getByRole('switch').click();
         await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
