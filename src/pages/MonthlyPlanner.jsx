@@ -86,7 +86,13 @@ const MonthlyPlanner = () => {
     }, [monthKey, notify]);
 
     useEffect(() => {
-        loadPlan();
+        let cancelled = false;
+        Promise.resolve().then(() => {
+            if (!cancelled) loadPlan();
+        });
+        return () => {
+            cancelled = true;
+        };
     }, [loadPlan, dataVersion]);
 
     const handleSave = async () => {
