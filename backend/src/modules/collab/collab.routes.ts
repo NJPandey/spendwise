@@ -108,6 +108,16 @@ const taskSchema = z.object({
     priority: z.enum(['high', 'normal', 'low']).optional().default('normal'),
 });
 
+const budgetItemPatchSchema = budgetItemSchema.partial();
+
+const guestPatchSchema = z.object({
+    rsvpStatus: z.enum(['invited', 'confirmed', 'maybe', 'declined']),
+});
+
+const taskPatchSchema = z.object({
+    completed: z.boolean(),
+});
+
 const shareReportSchema = z.object({
     reportType: z.enum(['monthly_expense', 'event_plan', 'split_settlement']),
     title: z.string().trim().min(1).max(140),
@@ -204,9 +214,9 @@ export function createCollabRouter(
         sendOk(res, service.addBudgetItem(String(req.params.id), req.body), 201);
     }));
 
-    router.patch('/events/:id/budget/:itemId', asyncHandler(async (req, res) => {
+    router.patch('/events/:id/budget/:itemId', validate(budgetItemPatchSchema, 'body'), asyncHandler(async (req, res) => {
         const { service } = getActor(req);
-        sendOk(res, service.updateBudgetItem(String(req.params.id), String(req.params.itemId), req.body || {}));
+        sendOk(res, service.updateBudgetItem(String(req.params.id), String(req.params.itemId), req.body));
     }));
 
     router.delete('/events/:id/budget/:itemId', asyncHandler(async (req, res) => {
@@ -219,9 +229,9 @@ export function createCollabRouter(
         sendOk(res, service.addGuest(String(req.params.id), req.body), 201);
     }));
 
-    router.patch('/events/:id/guests/:guestId', asyncHandler(async (req, res) => {
+    router.patch('/events/:id/guests/:guestId', validate(guestPatchSchema, 'body'), asyncHandler(async (req, res) => {
         const { service } = getActor(req);
-        sendOk(res, service.updateGuestRsvp(String(req.params.id), String(req.params.guestId), String(req.body?.rsvpStatus || 'invited')));
+        sendOk(res, service.updateGuestRsvp(String(req.params.id), String(req.params.guestId), req.body.rsvpStatus));
     }));
 
     router.delete('/events/:id/guests/:guestId', asyncHandler(async (req, res) => {
@@ -234,9 +244,9 @@ export function createCollabRouter(
         sendOk(res, service.addTask(String(req.params.id), req.body), 201);
     }));
 
-    router.patch('/events/:id/tasks/:taskId', asyncHandler(async (req, res) => {
+    router.patch('/events/:id/tasks/:taskId', validate(taskPatchSchema, 'body'), asyncHandler(async (req, res) => {
         const { service } = getActor(req);
-        sendOk(res, service.toggleTask(String(req.params.id), String(req.params.taskId), Boolean(req.body?.completed)));
+        sendOk(res, service.toggleTask(String(req.params.id), String(req.params.taskId), req.body.completed));
     }));
 
     router.delete('/events/:id/tasks/:taskId', asyncHandler(async (req, res) => {

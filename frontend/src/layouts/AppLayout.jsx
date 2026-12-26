@@ -29,7 +29,7 @@ import NotificationCenter from '../components/NotificationCenter';
 const PRIMARY_NAV = [
     { icon: LayoutGrid, label: 'Overview', path: '/' },
     { icon: PieChart, label: 'Budgets', path: '/planner' },
-    { icon: CalendarRange, label: 'Future Plan', path: '/future' },
+    { icon: CalendarRange, label: 'Forecast', path: '/future' },
     { icon: Users, label: 'Splitwise', path: '/splits' },
     { icon: PartyPopper, label: 'Events', path: '/events' },
     { icon: CalendarClock, label: 'Timeline', path: '/expenses' },
@@ -340,7 +340,7 @@ const AppLayout = () => {
                             )}
                         >
                             <item.icon className="w-4.5 h-4.5" />
-                            <span className="text-[10px] font-medium">{item.label === 'Future Plan' ? 'Future' : item.label}</span>
+                            <span className="text-[10px] font-medium">{item.label}</span>
                         </NavLink>
                     );
                 })}

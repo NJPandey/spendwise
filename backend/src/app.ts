@@ -93,7 +93,9 @@ function buildWorkspace(db: AppDatabase, mode: 'live' | 'demo' | 'user'): Worksp
     router.use('/plans', createPlansRouter(plansService));
     router.use('/settings', createSettingsRouter(settingsService));
     router.use('/insights', createInsightsRouter(insightsService));
-    router.use('/future', createFutureRouter(futureService));
+    const futureRouter = createFutureRouter(futureService);
+    router.use('/future', futureRouter);
+    router.use('/forecasts', futureRouter);
     router.use('/backup', createBackupRouter(backupService));
 
     router.use((_req, res) => {

@@ -742,7 +742,7 @@ const Settings = () => {
                             </div>
                             <div>
                                 <p className="text-xl font-bold text-t1 tabular-nums">{stats.futureExpenses ?? 0}</p>
-                                <p className="text-xs text-t3">Future Plans</p>
+                                <p className="text-xs text-t3">Forecast Items</p>
                             </div>
                             <div>
                                 <p className="text-xl font-bold text-t1 tabular-nums">{stats.recurringItems}</p>

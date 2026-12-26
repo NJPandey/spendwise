@@ -270,7 +270,7 @@ const FutureExpenseModal = ({ open, initial, defaultHorizon, defaultDate, onClos
                             Cancel
                         </Button>
                         <Button type="submit" pill isLoading={submitting}>
-                            {isEdit ? 'Save Changes' : 'Add to Future Plan'}
+                            {isEdit ? 'Save Changes' : 'Add to Forecast'}
                         </Button>
                     </div>
                 </form>
@@ -425,7 +425,7 @@ const FuturePlanner = () => {
     };
 
     const handleDelete = async (item) => {
-        if (!window.confirm(`Remove "${item.title}" from Future Plan?`)) return;
+        if (!window.confirm(`Remove "${item.title}" from Forecast?`)) return;
         try {
             await api.future.remove(item.id);
             bumpData();
@@ -481,7 +481,7 @@ const FuturePlanner = () => {
             <Breadcrumbs
                 items={[
                     { label: 'Overview', to: '/' },
-                    { label: 'Future Plan', to: '/future' },
+                    { label: 'Forecast', to: '/future' },
                     { label: activeHorizonLabel },
                 ]}
             />
@@ -489,7 +489,7 @@ const FuturePlanner = () => {
             {/* Header */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
-                    <h1 className="text-2xl sm:text-3xl font-bold font-display text-t1">Future Plan</h1>
+                    <h1 className="text-2xl sm:text-3xl font-bold font-display text-t1">Forecast</h1>
                     <p className="text-xs sm:text-sm text-t2 mt-0.5">
                         Forecast and schedule upcoming expenses across days, weeks, months, and years.
                     </p>

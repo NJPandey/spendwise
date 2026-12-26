@@ -138,6 +138,20 @@ const MIGRATIONS: Migration[] = [
             `);
         },
     },
+    {
+        version: 3,
+        name: 'scale_indexes',
+        up(db) {
+            db.exec(`
+                -- Composite indexes tuned for large datasets (100k+ expenses, multi-year forecasts)
+                CREATE INDEX IF NOT EXISTS idx_expenses_date_amount ON expenses(date DESC, amount DESC);
+                CREATE INDEX IF NOT EXISTS idx_expenses_fixed_date ON expenses(is_fixed, date DESC);
+                CREATE INDEX IF NOT EXISTS idx_future_expenses_status_date ON future_expenses(status, planned_date ASC);
+                CREATE INDEX IF NOT EXISTS idx_recurring_active_day ON recurring_items(is_active, day_of_month);
+                CREATE INDEX IF NOT EXISTS idx_planned_items_linked ON planned_items(linked_expense_id);
+            `);
+        },
+    },
 ];
 
 export function runMigrations(db: AppDatabase): void {
