@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Download, Upload, Trash2, Plus, DatabaseZap, FileSpreadsheet, Database, FlaskConical } from 'lucide-react';
+import { Download, Upload, Trash2, Plus, FileSpreadsheet, ShieldCheck, LogOut, User, KeyRound, Laptop } from 'lucide-react';
 import Button from '../components/ui/Button';
 import Card from '../components/ui/Card';
 import Input from '../components/ui/Input';
@@ -31,9 +31,13 @@ const Settings = () => {
         groupedSelectOptions,
         recurringItems,
         settings,
+        user,
+        setUser,
+        isAuthenticated,
+        openAuthModal,
+        signOut,
         dataMode,
         isDemoMode,
-        switchDataMode,
         updateSettings,
         toggleTheme,
         refreshCategories,
@@ -46,7 +50,7 @@ const Settings = () => {
 
     const [searchParams] = useSearchParams();
     const initialTab = searchParams.get('tab');
-    const validTabs = ['general', 'appearance', 'categories', 'recurring', 'data'];
+    const validTabs = ['general', 'account', 'appearance', 'categories', 'recurring', 'data'];
     const [activeTab, setActiveTab] = useState(validTabs.includes(initialTab) ? initialTab : 'general');
     const [appliedTabParam, setAppliedTabParam] = useState(initialTab);
     if (initialTab !== appliedTabParam) {
@@ -59,6 +63,11 @@ const Settings = () => {
     const [exportFrom, setExportFrom] = useState('');
     const [exportTo, setExportTo] = useState('');
     const [exportingXlsx, setExportingXlsx] = useState(false);
+    const [profileName, setProfileName] = useState('');
+    const [pwForm, setPwForm] = useState({ currentPassword: '', newPassword: '' });
+    const [deletePw, setDeletePw] = useState('');
+    const [sessions, setSessions] = useState([]);
+    const [accountBusy, setAccountBusy] = useState(false);
 
     const [prefDraft, setPrefDraft] = useState(null);
     const prefForm = prefDraft ?? {
@@ -86,6 +95,100 @@ const Settings = () => {
     useEffect(() => {
         api.backup.stats().then((r) => setStats(r.data)).catch(() => {});
     }, [dataVersion]);
+
+    useEffect(() => {
+        if (!isAuthenticated || activeTab !== 'account') return;
+        let cancelled = false;
+        api.auth
+            .sessions()
+            .then((r) => {
+                if (!cancelled) setSessions(r.data || []);
+            })
+            .catch(() => {});
+        return () => {
+            cancelled = true;
+        };
+    }, [isAuthenticated, activeTab, dataVersion]);
+
+    const handleSaveProfile = async (e) => {
+        e.preventDefault();
+        const nextName = (profileName || user?.name || '').trim();
+        if (nextName.length < 2) {
+            notify('Name must be at least 2 characters', 'error');
+            return;
+        }
+        try {
+            setAccountBusy(true);
+            const res = await api.auth.updateProfile({ name: nextName });
+            setUser(res.data);
+            setProfileName('');
+            notify('Profile updated');
+        } catch (err) {
+            notify(err.message || 'Could not update profile', 'error');
+        } finally {
+            setAccountBusy(false);
+        }
+    };
+
+    const handleChangePassword = async (e) => {
+        e.preventDefault();
+        try {
+            setAccountBusy(true);
+            const res = await api.auth.changePassword(pwForm);
+            setPwForm({ currentPassword: '', newPassword: '' });
+            notify(
+                res.data.revokedOtherSessions > 0
+                    ? `Password updated & signed out ${res.data.revokedOtherSessions} other session(s)`
+                    : 'Password updated',
+            );
+            const sRes = await api.auth.sessions();
+            setSessions(sRes.data || []);
+        } catch (err) {
+            notify(err.message || 'Could not change password', 'error');
+        } finally {
+            setAccountBusy(false);
+        }
+    };
+
+    const handleSignoutOthers = async () => {
+        try {
+            setAccountBusy(true);
+            const res = await api.auth.signoutOthers();
+            const sRes = await api.auth.sessions();
+            setSessions(sRes.data || []);
+            notify(`Signed out ${res.data.revokedCount} other session(s)`, 'info');
+        } catch (err) {
+            notify(err.message || 'Failed to revoke sessions', 'error');
+        } finally {
+            setAccountBusy(false);
+        }
+    };
+
+    const handleRevokeSession = async (sessionId) => {
+        try {
+            await api.auth.revokeSession(sessionId);
+            setSessions((prev) => prev.filter((s) => s.id !== sessionId));
+            notify('Session revoked', 'info');
+        } catch (err) {
+            notify(err.message || 'Could not revoke session', 'error');
+        }
+    };
+
+    const handleDeleteAccount = async (e) => {
+        e.preventDefault();
+        if (!window.confirm('Permanently delete your account and ALL isolated expense data? This cannot be undone.')) return;
+        try {
+            setAccountBusy(true);
+            await api.auth.deleteAccount({ password: deletePw });
+            setDeletePw('');
+            await signOut();
+            notify('Account deleted permanently.', 'info');
+        } catch (err) {
+            notify(err.message || 'Could not delete account', 'error');
+        } finally {
+            setAccountBusy(false);
+        }
+    };
 
     const handleSavePrefs = async (e) => {
         e.preventDefault();
@@ -152,18 +255,6 @@ const Settings = () => {
             notify('Removed', 'info');
         } catch (err) {
             notify(err.message || 'Failed to delete', 'error');
-        }
-    };
-
-    const handleSeedDemo = async () => {
-        if (!window.confirm('Switch to Test Data sandbox and refresh its sample month? Your Live Data stays untouched.')) return;
-        try {
-            await switchDataMode('demo');
-            await api.backup.seedDemo();
-            await reloadAll();
-            notify('Test Data sandbox refreshed!');
-        } catch (err) {
-            notify(err.message || 'Failed to seed demo', 'error');
         }
     };
 
@@ -237,6 +328,7 @@ const Settings = () => {
     const customCategories = categories.filter((c) => !c.isSystem);
     const tabLabels = {
         general: 'General',
+        account: 'Account & Security',
         appearance: 'Appearance',
         categories: 'Categories',
         recurring: 'Recurring',
@@ -261,6 +353,7 @@ const Settings = () => {
                     onChange={setActiveTab}
                     options={[
                         { value: 'general', label: 'General' },
+                        { value: 'account', label: 'Account' },
                         { value: 'appearance', label: 'Appearance' },
                         { value: 'categories', label: 'Categories' },
                         { value: 'recurring', label: 'Recurring' },
@@ -268,6 +361,135 @@ const Settings = () => {
                     ]}
                 />
             </div>
+
+            {activeTab === 'account' && (
+                !isAuthenticated ? (
+                    <Card className="p-8 text-center space-y-4">
+                        <ShieldCheck className="w-10 h-10 text-teal-500 mx-auto" />
+                        <div>
+                            <h2 className="text-lg font-bold font-display text-t1">Create your private SpendWise account</h2>
+                            <p className="text-xs sm:text-sm text-t2 mt-1 max-w-md mx-auto">
+                                Right now you are exploring the Test Walkthrough sandbox. Sign in or create a free account to get your own physically isolated expense tracker with zero test data.
+                            </p>
+                        </div>
+                        <div className="flex flex-wrap justify-center gap-2.5">
+                            <Button pill onClick={() => openAuthModal('signup')}>Create Free Account</Button>
+                            <Button pill variant="outline" onClick={() => openAuthModal('signin')}>Sign In</Button>
+                        </div>
+                    </Card>
+                ) : (
+                    <div className="space-y-5">
+                        <Card className="p-6 space-y-4">
+                            <div className="flex items-center justify-between gap-3">
+                                <h2 className="text-sm font-bold font-display text-t1 flex items-center gap-2">
+                                    <User className="w-4 h-4 text-teal-500" />
+                                    Profile
+                                </h2>
+                                <Button pill size="sm" variant="outline" onClick={signOut}>
+                                    <LogOut className="w-3.5 h-3.5" />
+                                    Sign Out
+                                </Button>
+                            </div>
+                            <form onSubmit={handleSaveProfile} className="space-y-3 max-w-md">
+                                <Input label="Email" value={user.email} disabled />
+                                <Input
+                                    label="Full Name"
+                                    value={profileName || user.name}
+                                    onChange={(e) => setProfileName(e.target.value)}
+                                    required
+                                />
+                                <Button type="submit" pill size="sm" isLoading={accountBusy}>Save Profile</Button>
+                            </form>
+                        </Card>
+
+                        <Card className="p-6 space-y-4">
+                            <h2 className="text-sm font-bold font-display text-t1 flex items-center gap-2">
+                                <KeyRound className="w-4 h-4 text-teal-500" />
+                                Change Password
+                            </h2>
+                            <form onSubmit={handleChangePassword} className="space-y-3 max-w-md">
+                                <Input
+                                    label="Current Password"
+                                    type="password"
+                                    value={pwForm.currentPassword}
+                                    onChange={(e) => setPwForm((p) => ({ ...p, currentPassword: e.target.value }))}
+                                    required
+                                />
+                                <Input
+                                    label="New Password (min 8 chars)"
+                                    type="password"
+                                    minLength={8}
+                                    value={pwForm.newPassword}
+                                    onChange={(e) => setPwForm((p) => ({ ...p, newPassword: e.target.value }))}
+                                    required
+                                />
+                                <Button type="submit" pill size="sm" isLoading={accountBusy}>Update Password</Button>
+                            </form>
+                        </Card>
+
+                        <Card className="overflow-hidden">
+                            <div className="px-5 py-4 border-b border-line flex items-center justify-between gap-3">
+                                <h2 className="text-sm font-bold font-display text-t1 flex items-center gap-2">
+                                    <Laptop className="w-4 h-4 text-teal-500" />
+                                    Active Sessions ({sessions.length})
+                                </h2>
+                                {sessions.length > 1 && (
+                                    <Button pill size="sm" variant="secondary" onClick={handleSignoutOthers}>
+                                        Sign out other devices
+                                    </Button>
+                                )}
+                            </div>
+                            <div className="divide-y divide-[var(--border-subtle)]">
+                                {sessions.map((s) => (
+                                    <div key={s.id} className="px-5 py-3 flex items-center justify-between gap-3 text-xs">
+                                        <div className="min-w-0">
+                                            <p className="font-semibold text-t1 truncate">
+                                                {s.userAgent}{' '}
+                                                {s.isCurrent && (
+                                                    <span className="ml-1.5 px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-500 text-[10px]">
+                                                        Current
+                                                    </span>
+                                                )}
+                                            </p>
+                                            <p className="text-t3 mt-0.5">Expires {s.expiresAt.slice(0, 10)}</p>
+                                        </div>
+                                        {!s.isCurrent && (
+                                            <button
+                                                type="button"
+                                                onClick={() => handleRevokeSession(s.id)}
+                                                className="text-rose-500 hover:underline font-medium cursor-pointer"
+                                            >
+                                                Revoke
+                                            </button>
+                                        )}
+                                    </div>
+                                ))}
+                            </div>
+                        </Card>
+
+                        <Card className="p-6 space-y-3 border-rose-500/30">
+                            <h2 className="text-sm font-bold text-rose-500">Delete Account</h2>
+                            <p className="text-xs text-t3">
+                                Permanently deletes your user account, active sessions, and isolated expense database.
+                            </p>
+                            <form onSubmit={handleDeleteAccount} className="flex flex-col sm:flex-row gap-2.5 max-w-md items-end">
+                                <div className="flex-1 w-full">
+                                    <Input
+                                        label="Confirm Password"
+                                        type="password"
+                                        value={deletePw}
+                                        onChange={(e) => setDeletePw(e.target.value)}
+                                        required
+                                    />
+                                </div>
+                                <Button type="submit" pill size="sm" variant="danger" isLoading={accountBusy} className="h-10">
+                                    Delete Account
+                                </Button>
+                            </form>
+                        </Card>
+                    </div>
+                )
+            )}
 
             {activeTab === 'general' && (
                 <Card className="p-6">
@@ -531,20 +753,23 @@ const Settings = () => {
 
                     <div className="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div>
-                            <p className="text-sm font-semibold text-t1">Active Workspace Mode</p>
+                            <p className="text-sm font-semibold text-t1">Workspace Isolation</p>
                             <p className="text-xs text-t3">
-                                Live Data starts clean for real tracking. Test Data is a completely isolated sandbox.
+                                {isAuthenticated
+                                    ? `Signed in as ${user.email} — your private, real expense tracker (no test data).`
+                                    : 'Exploring the guest Test Walkthrough sandbox. Create an account for your private real tracker.'}
                             </p>
                         </div>
-                        <SegmentedControl
-                            size="sm"
-                            value={dataMode}
-                            onChange={switchDataMode}
-                            options={[
-                                { value: 'live', label: 'Live Data', icon: Database },
-                                { value: 'demo', label: 'Test Data', icon: FlaskConical },
-                            ]}
-                        />
+                        {!isAuthenticated ? (
+                            <Button pill size="sm" onClick={() => openAuthModal('signup')}>
+                                Create Account
+                            </Button>
+                        ) : (
+                            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/15 text-emerald-500 text-xs font-semibold shrink-0">
+                                <ShieldCheck className="w-3.5 h-3.5" />
+                                Private DB
+                            </span>
+                        )}
                     </div>
 
                     <div className="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -574,19 +799,6 @@ const Settings = () => {
                             <Input label="To (optional)" type="date" value={exportTo} onChange={(e) => setExportTo(e.target.value)} />
                         </div>
                     </div>
-
-                    {isDemoMode && (
-                        <div className="px-5 py-4 flex items-center justify-between gap-4">
-                            <div>
-                                <p className="text-sm font-semibold text-t1">Refresh Test Data</p>
-                                <p className="text-xs text-t3">Reset the isolated Test Data sandbox back to its curated sample dataset.</p>
-                            </div>
-                            <Button pill size="sm" variant="secondary" onClick={handleSeedDemo}>
-                                <DatabaseZap className="w-3.5 h-3.5" />
-                                Refresh Demo
-                            </Button>
-                        </div>
-                    )}
 
                     <div className="px-5 py-4 flex items-center justify-between gap-4">
                         <div>

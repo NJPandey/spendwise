@@ -6,7 +6,11 @@ import { logger } from './shared/logger.js';
 const config = loadConfig();
 const db = createDatabase(config.dbPath);
 const demoDb = createDatabase(config.demoDbPath);
-const { app } = createApp(db, config, demoDb);
+const authDb = createDatabase(config.authDbPath);
+const { app, closeUserWorkspaces } = createApp(db, config, demoDb, {
+    authDb,
+    guestDemoDefault: true,
+});
 
 const server = app.listen(config.port, () => {
     logger.info('SpendWise API server started', {
@@ -14,13 +18,16 @@ const server = app.listen(config.port, () => {
         env: config.env,
         dbPath: config.dbPath,
         demoDbPath: config.demoDbPath,
+        authDbPath: config.authDbPath,
+        usersDbDir: config.usersDbDir,
     });
 });
 
 function shutdown(signal: string) {
     logger.info('Shutting down gracefully', { signal });
     server.close(() => {
-        for (const handle of [db, demoDb]) {
+        closeUserWorkspaces();
+        for (const handle of [db, demoDb, authDb]) {
             try {
                 handle.close();
             } catch (err) {

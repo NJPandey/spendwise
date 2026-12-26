@@ -41,7 +41,7 @@ const MAPPING_FIELDS = [
 ];
 
 export const ExcelImportModal = ({ open, onClose }) => {
-    const { categories, categoryMap, groupedSelectOptions, formatCurrency, bumpData, notify, isDemoMode } = useApp();
+    const { categories, categoryMap, groupedSelectOptions, formatCurrency, bumpData, notify, isAuthenticated } = useApp();
     const fileRef = useRef(null);
 
     const [step, setStep] = useState(1); // 1: upload/map, 2: rules/preview, 3: done
@@ -230,7 +230,7 @@ export const ExcelImportModal = ({ open, onClose }) => {
                         <div>
                             <h2 className="text-base font-bold font-display text-t1">Smart Excel / CSV Import</h2>
                             <p className="text-[11px] text-t3">
-                                Importing into <strong className={isDemoMode ? 'text-amber-500' : 'text-emerald-500'}>{isDemoMode ? 'Test Data' : 'Live Data'}</strong> workspace · Auto-detects columns, dates & categories
+                                Importing into <strong className={isAuthenticated ? 'text-emerald-500' : 'text-amber-500'}>{isAuthenticated ? 'your private workspace' : 'Test Walkthrough'}</strong> · Auto-detects columns, dates & categories
                             </p>
                         </div>
                     </div>
@@ -556,7 +556,7 @@ export const ExcelImportModal = ({ open, onClose }) => {
                             <h3 className="text-xl font-bold font-display text-t1">Import Complete!</h3>
                             <p className="text-sm text-t2">
                                 Added <strong className="text-emerald-500">{importResult.imported}</strong> expense{importResult.imported === 1 ? '' : 's'} into your{' '}
-                                <strong>{isDemoMode ? 'Test Data' : 'Live Data'}</strong> workspace.
+                                <strong>{isAuthenticated ? 'your private workspace' : 'Test Walkthrough'}</strong>.
                                 {importResult.skippedDuplicates > 0 && ` Skipped ${importResult.skippedDuplicates} duplicate${importResult.skippedDuplicates === 1 ? '' : 's'}.`}
                             </p>
                         </div>

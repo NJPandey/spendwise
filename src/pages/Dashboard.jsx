@@ -11,7 +11,7 @@ import {
     Sparkles,
     TrendingDown,
     TrendingUp,
-    DatabaseZap,
+    UserPlus,
 } from 'lucide-react';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts';
 import Card from '../components/ui/Card';
@@ -33,13 +33,12 @@ const WALLET_ICONS = {
 };
 
 const Dashboard = () => {
-    const { formatCurrency, dataVersion, notify, openExpenseDrawer, switchDataMode, isDemoMode, categoryMap } = useApp();
+    const { formatCurrency, dataVersion, notify, openExpenseDrawer, isAuthenticated, openAuthModal, categoryMap } = useApp();
     const [monthKey, setMonthKey] = useState(getCurrentMonthKey());
     const [summary, setSummary] = useState(null);
     const [wallets, setWallets] = useState([]);
     const [recent, setRecent] = useState([]);
     const [loading, setLoading] = useState(true);
-    const [seeding, setSeeding] = useState(false);
 
     const loadDashboard = useCallback(async () => {
         try {
@@ -68,17 +67,6 @@ const Dashboard = () => {
             cancelled = true;
         };
     }, [loadDashboard, dataVersion]);
-
-    const handleLoadDemo = async () => {
-        try {
-            setSeeding(true);
-            await switchDataMode('demo');
-        } catch (err) {
-            notify(err.message || 'Could not switch to Test Data', 'error');
-        } finally {
-            setSeeding(false);
-        }
-    };
 
     if (loading && !summary) {
         return <div className="py-24 text-center text-xs text-t3">Loading overview...</div>;
@@ -172,17 +160,16 @@ const Dashboard = () => {
                                 <Plus className="w-4 h-4" />
                                 Log Expense
                             </Button>
-                            {isFresh && !isDemoMode && (
+                            {isFresh && !isAuthenticated && (
                                 <Button
                                     pill
                                     size="md"
                                     variant="outline"
-                                    onClick={handleLoadDemo}
-                                    isLoading={seeding}
+                                    onClick={() => openAuthModal('signup')}
                                     className="bg-white/10 text-white border-white/20 hover:bg-white/15 backdrop-blur-md"
                                 >
-                                    <DatabaseZap className="w-4 h-4" />
-                                    Try Test Data
+                                    <UserPlus className="w-4 h-4" />
+                                    Create Account
                                 </Button>
                             )}
                         </div>

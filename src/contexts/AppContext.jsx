@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { api, getDataMode, setDataMode as persistDataMode } from '../api/client';
+import { api, setDataMode as persistDataMode } from '../api/client';
 import { formatCurrency as fmtCurrency } from '../utils/format';
 import { AppContext } from './useApp';
 import { ToastContainer } from '../components/ui/Toast';
 import { ExpenseDrawer } from '../components/ExpenseDrawer';
+import { AuthModal } from '../components/AuthModal';
 
 const THEME_CACHE_KEY = 'spendwise_theme';
 
@@ -25,12 +26,18 @@ export const AppProvider = ({ children }) => {
         defaultMonthlyIncome: 0,
         targetSavingsRate: 20,
     });
+    const [user, setUser] = useState(null);
+    const [authModal, setAuthModal] = useState({ open: false, mode: 'signin' });
     const [bootLoading, setBootLoading] = useState(true);
     const [bootError, setBootError] = useState(null);
-    const [dataMode, setDataModeState] = useState(() => getDataMode());
     const [dataVersion, setDataVersion] = useState(0);
     const [toasts, setToasts] = useState([]);
     const [drawerState, setDrawerState] = useState({ open: false, initialData: null });
+
+    const isAuthenticated = Boolean(user);
+    // Test walkthrough is enabled by default ONLY when not signed in
+    const isDemoMode = !isAuthenticated;
+    const dataMode = isAuthenticated ? 'live' : 'demo';
 
     // Apply theme attribute to document root
     useEffect(() => {
@@ -69,6 +76,17 @@ export const AppProvider = ({ children }) => {
         try {
             setBootLoading(true);
             setBootError(null);
+            // Check active session first so server/local adapter routes to the right workspace
+            let activeUser = null;
+            try {
+                const meRes = await api.auth.me();
+                activeUser = meRes.data?.authenticated ? meRes.data.user : null;
+            } catch {
+                activeUser = null;
+            }
+            setUser(activeUser);
+            persistDataMode(activeUser ? 'live' : 'demo');
+
             const [catRes, setRes, recRes] = await Promise.all([
                 api.categories.list(),
                 api.settings.get(),
@@ -151,31 +169,69 @@ export const AppProvider = ({ children }) => {
         [settings.currency],
     );
 
-    const switchDataMode = useCallback(
-        async (nextMode) => {
-            const clean = nextMode === 'demo' ? 'demo' : 'live';
-            if (clean === dataMode) return;
-            persistDataMode(clean);
-            setDataModeState(clean);
+    const openAuthModal = useCallback((mode = 'signin') => {
+        setAuthModal({ open: true, mode });
+    }, []);
+
+    const closeAuthModal = useCallback(() => {
+        setAuthModal((p) => ({ ...p, open: false }));
+    }, []);
+
+    const signUp = useCallback(
+        async (payload) => {
+            const res = await api.auth.signup(payload);
+            setUser(res.data.user);
+            persistDataMode('live');
             await loadBootstrap();
             bumpData();
-            notify(
-                clean === 'demo'
-                    ? 'Switched to Sample Demo workspace (isolated from your Live data)'
-                    : 'Switched to Live Data workspace',
-                'info',
-            );
+            notify(`Welcome to SpendWise, ${res.data.user.name}! Your private tracker is ready.`);
+            return res.data.user;
         },
-        [dataMode, loadBootstrap, bumpData, notify],
+        [loadBootstrap, bumpData, notify],
     );
 
-    const toggleDataMode = useCallback(
-        () => switchDataMode(dataMode === 'demo' ? 'live' : 'demo'),
-        [dataMode, switchDataMode],
+    const signIn = useCallback(
+        async (payload) => {
+            const res = await api.auth.signin(payload);
+            setUser(res.data.user);
+            persistDataMode('live');
+            await loadBootstrap();
+            bumpData();
+            notify(`Signed in as ${res.data.user.name}`);
+            return res.data.user;
+        },
+        [loadBootstrap, bumpData, notify],
     );
+
+    const signOut = useCallback(async () => {
+        try {
+            await api.auth.signout();
+        } catch {
+            // ignore network error during signout
+        }
+        setUser(null);
+        persistDataMode('demo');
+        await loadBootstrap();
+        bumpData();
+        notify('Signed out. Viewing Test Walkthrough.', 'info');
+    }, [loadBootstrap, bumpData, notify]);
+
+    const switchDataMode = useCallback(async () => {
+        if (!isAuthenticated) openAuthModal('signin');
+    }, [isAuthenticated, openAuthModal]);
+
+    const toggleDataMode = switchDataMode;
 
     const value = useMemo(
         () => ({
+            user,
+            setUser,
+            isAuthenticated,
+            openAuthModal,
+            closeAuthModal,
+            signUp,
+            signIn,
+            signOut,
             categories,
             categoryGroups,
             categoryMap,
@@ -183,7 +239,7 @@ export const AppProvider = ({ children }) => {
             recurringItems,
             settings,
             dataMode,
-            isDemoMode: dataMode === 'demo',
+            isDemoMode,
             switchDataMode,
             toggleDataMode,
             bootLoading,
@@ -204,6 +260,13 @@ export const AppProvider = ({ children }) => {
             closeExpenseDrawer,
         }),
         [
+            user,
+            isAuthenticated,
+            openAuthModal,
+            closeAuthModal,
+            signUp,
+            signIn,
+            signOut,
             categories,
             categoryGroups,
             categoryMap,
@@ -211,6 +274,7 @@ export const AppProvider = ({ children }) => {
             recurringItems,
             settings,
             dataMode,
+            isDemoMode,
             switchDataMode,
             toggleDataMode,
             bootLoading,
@@ -236,6 +300,12 @@ export const AppProvider = ({ children }) => {
                 open={drawerState.open}
                 initialData={drawerState.initialData}
                 onClose={closeExpenseDrawer}
+            />
+            <AuthModal
+                key={`${authModal.open}-${authModal.mode}`}
+                open={authModal.open}
+                initialMode={authModal.mode}
+                onClose={closeAuthModal}
             />
             <ToastContainer toasts={toasts} onDismiss={dismissToast} />
         </AppContext.Provider>

@@ -4,12 +4,82 @@ import { getCurrentMonthKey, getTodayKey, shiftMonthKey } from '../utils/format'
 const LIVE_STORAGE_KEY = 'spendwise_live_state_v3';
 const DEMO_STORAGE_KEY = 'spendwise_demo_state_v3';
 const DATA_MODE_KEY = 'spendwise_data_mode';
+const AUTH_USERS_KEY = 'spendwise_auth_users_v1';
+const AUTH_SESSION_KEY = 'spendwise_auth_session_v1';
+
+function getLocalAuthUsers() {
+    try {
+        const raw = localStorage.getItem(AUTH_USERS_KEY);
+        return raw ? JSON.parse(raw) : [];
+    } catch {
+        return [];
+    }
+}
+
+function saveLocalAuthUsers(users) {
+    try {
+        localStorage.setItem(AUTH_USERS_KEY, JSON.stringify(users));
+    } catch {
+        // ignore
+    }
+}
+
+function getLocalSession() {
+    try {
+        const raw = localStorage.getItem(AUTH_SESSION_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (!parsed?.userId || !parsed?.token) return null;
+        if (parsed.expiresAt && new Date(parsed.expiresAt).getTime() <= Date.now()) {
+            localStorage.removeItem(AUTH_SESSION_KEY);
+            return null;
+        }
+        return parsed;
+    } catch {
+        return null;
+    }
+}
+
+function saveLocalSession(session) {
+    try {
+        if (session) localStorage.setItem(AUTH_SESSION_KEY, JSON.stringify(session));
+        else localStorage.removeItem(AUTH_SESSION_KEY);
+    } catch {
+        // ignore
+    }
+}
+
+async function hashLocalPassword(password, salt) {
+    const input = `${salt}:${password}`;
+    if (globalThis.crypto?.subtle) {
+        const buf = new TextEncoder().encode(input);
+        const hash = await crypto.subtle.digest('SHA-256', buf);
+        return [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, '0')).join('');
+    }
+    let h = 2166136261;
+    for (let i = 0; i < input.length; i++) {
+        h ^= input.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+    }
+    return (h >>> 0).toString(16);
+}
+
+const toLocalUserDto = (u) => ({
+    id: u.id,
+    email: u.email,
+    name: u.name,
+    role: u.role || 'user',
+    createdAt: u.createdAt,
+    lastLoginAt: u.lastLoginAt || null,
+});
 
 export function getLocalDataMode() {
+    const session = getLocalSession();
+    if (session) return 'live';
     try {
-        return localStorage.getItem(DATA_MODE_KEY) === 'demo' ? 'demo' : 'live';
+        return localStorage.getItem(DATA_MODE_KEY) === 'live' ? 'live' : 'demo';
     } catch {
-        return 'live';
+        return 'demo';
     }
 }
 
@@ -24,7 +94,9 @@ export function setLocalDataMode(mode) {
 }
 
 function getStorageKey() {
-    return getLocalDataMode() === 'demo' ? DEMO_STORAGE_KEY : LIVE_STORAGE_KEY;
+    const session = getLocalSession();
+    if (session) return `spendwise_user_state_${session.userId}`;
+    return DEMO_STORAGE_KEY;
 }
 
 const WALLET_META = [
@@ -199,7 +271,8 @@ function createInitialState(withDemo = true) {
 }
 
 function loadState() {
-    const isDemo = getLocalDataMode() === 'demo';
+    const session = getLocalSession();
+    const isDemo = !session;
     const key = getStorageKey();
     try {
         const raw = localStorage.getItem(key);
@@ -461,7 +534,112 @@ function filterExpenses(state, params = {}) {
 }
 
 export const localApi = {
-    health: () => ok({ status: 'ok', mode: 'browser-demo' }),
+    auth: {
+        me: async () => {
+            const session = getLocalSession();
+            if (!session) return { data: { authenticated: false, user: null, sessionsCount: 0 } };
+            const user = getLocalAuthUsers().find((u) => u.id === session.userId);
+            if (!user) {
+                saveLocalSession(null);
+                return { data: { authenticated: false, user: null, sessionsCount: 0 } };
+            }
+            return { data: { authenticated: true, user: toLocalUserDto(user), sessionsCount: 1 } };
+        },
+        signup: async ({ name, email, password }) => {
+            const cleanEmail = String(email || '').trim().toLowerCase();
+            if (!name || String(name).trim().length < 2) throw new Error('Name must be at least 2 characters');
+            if (!cleanEmail || !cleanEmail.includes('@')) throw new Error('Please enter a valid email address');
+            if (!password || String(password).length < 8) throw new Error('Password must be at least 8 characters');
+            const users = getLocalAuthUsers();
+            if (users.some((u) => u.email === cleanEmail)) {
+                throw new Error('An account with this email already exists.');
+            }
+            const id = uid();
+            const salt = uid();
+            const passwordHash = await hashLocalPassword(password, salt);
+            const now = new Date().toISOString();
+            const user = { id, email: cleanEmail, name: String(name).trim(), salt, passwordHash, role: 'user', createdAt: now, lastLoginAt: now };
+            users.push(user);
+            saveLocalAuthUsers(users);
+            // Initialize clean empty workspace for the new user
+            localStorage.setItem(`spendwise_user_state_${id}`, JSON.stringify(createInitialState(false)));
+            const session = { id: uid(), userId: id, token: uid(), createdAt: now, expiresAt: new Date(Date.now() + 30 * 86400000).toISOString() };
+            saveLocalSession(session);
+            return { data: { user: toLocalUserDto(user), token: session.token, expiresAt: session.expiresAt } };
+        },
+        signin: async ({ email, password }) => {
+            const cleanEmail = String(email || '').trim().toLowerCase();
+            const users = getLocalAuthUsers();
+            const user = users.find((u) => u.email === cleanEmail);
+            if (!user) throw new Error('Invalid email or password.');
+            const hash = await hashLocalPassword(password, user.salt);
+            if (hash !== user.passwordHash) throw new Error('Invalid email or password.');
+            const now = new Date().toISOString();
+            user.lastLoginAt = now;
+            saveLocalAuthUsers(users);
+            const session = { id: uid(), userId: user.id, token: uid(), createdAt: now, expiresAt: new Date(Date.now() + 30 * 86400000).toISOString() };
+            saveLocalSession(session);
+            return { data: { user: toLocalUserDto(user), token: session.token, expiresAt: session.expiresAt } };
+        },
+        signout: async () => {
+            saveLocalSession(null);
+            return { data: { signedOut: true } };
+        },
+        updateProfile: async ({ name }) => {
+            const session = getLocalSession();
+            if (!session) throw new Error('Please sign in to update your profile.');
+            const users = getLocalAuthUsers();
+            const user = users.find((u) => u.id === session.userId);
+            if (!user) throw new Error('Account not found.');
+            user.name = String(name).trim();
+            saveLocalAuthUsers(users);
+            return { data: toLocalUserDto(user) };
+        },
+        changePassword: async ({ currentPassword, newPassword }) => {
+            const session = getLocalSession();
+            if (!session) throw new Error('Please sign in.');
+            const users = getLocalAuthUsers();
+            const user = users.find((u) => u.id === session.userId);
+            if (!user) throw new Error('Account not found.');
+            const curHash = await hashLocalPassword(currentPassword, user.salt);
+            if (curHash !== user.passwordHash) throw new Error('Current password is incorrect.');
+            if (!newPassword || newPassword.length < 8) throw new Error('New password must be at least 8 characters');
+            user.salt = uid();
+            user.passwordHash = await hashLocalPassword(newPassword, user.salt);
+            saveLocalAuthUsers(users);
+            return { data: { changed: true, revokedOtherSessions: 0 } };
+        },
+        sessions: async () => {
+            const session = getLocalSession();
+            if (!session) return { data: [] };
+            return {
+                data: [{
+                    id: session.id,
+                    userAgent: 'This browser (local account)',
+                    createdAt: session.createdAt,
+                    expiresAt: session.expiresAt,
+                    isCurrent: true,
+                }],
+            };
+        },
+        revokeSession: async () => ({ data: { revokedId: '' } }),
+        signoutOthers: async () => ({ data: { revokedCount: 0 } }),
+        deleteAccount: async ({ password }) => {
+            const session = getLocalSession();
+            if (!session) throw new Error('Please sign in.');
+            const users = getLocalAuthUsers();
+            const user = users.find((u) => u.id === session.userId);
+            if (!user) throw new Error('Account not found.');
+            const hash = await hashLocalPassword(password, user.salt);
+            if (hash !== user.passwordHash) throw new Error('Incorrect password.');
+            saveLocalAuthUsers(users.filter((u) => u.id !== user.id));
+            localStorage.removeItem(`spendwise_user_state_${user.id}`);
+            localStorage.removeItem(LIVE_STORAGE_KEY);
+            saveLocalSession(null);
+            return { data: { deleted: true } };
+        },
+    },
+    health: () => ok({ status: 'ok', mode: getLocalSession() ? 'user' : 'guest-demo' }),
     categories: {
         list: () => {
             const state = loadState();

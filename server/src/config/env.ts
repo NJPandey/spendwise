@@ -5,6 +5,8 @@ export interface AppConfig {
     port: number;
     dbPath: string;
     demoDbPath: string;
+    authDbPath: string;
+    usersDbDir: string;
     corsOrigin: string | string[];
     trustProxy: boolean;
     jsonBodyLimit: string;
@@ -27,6 +29,14 @@ export function loadConfig(): AppConfig {
         (dbPath === ':memory:'
             ? ':memory:'
             : path.join(path.dirname(dbPath), `${path.basename(dbPath, path.extname(dbPath))}-demo.db`));
+    const authDbPath =
+        process.env.AUTH_DB_PATH ??
+        (dbPath === ':memory:'
+            ? ':memory:'
+            : path.join(path.dirname(dbPath), `${path.basename(dbPath, path.extname(dbPath))}-auth.db`));
+    const usersDbDir =
+        process.env.USERS_DB_DIR ??
+        (dbPath === ':memory:' ? ':memory:' : path.join(path.dirname(dbPath), 'users'));
     const rawOrigin = process.env.CORS_ORIGIN ?? 'http://localhost:5173,http://127.0.0.1:5173';
     const corsOrigin = rawOrigin.includes(',')
         ? rawOrigin.split(',').map((s) => s.trim()).filter(Boolean)
@@ -37,6 +47,8 @@ export function loadConfig(): AppConfig {
         port,
         dbPath,
         demoDbPath,
+        authDbPath,
+        usersDbDir,
         corsOrigin,
         trustProxy: process.env.TRUST_PROXY === 'true',
         jsonBodyLimit: process.env.JSON_BODY_LIMIT ?? '5mb',

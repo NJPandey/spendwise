@@ -14,7 +14,10 @@ import {
     AlertTriangle,
     Wallet,
     FlaskConical,
-    Database,
+    LogIn,
+    LogOut,
+    UserPlus,
+    ShieldCheck,
 } from 'lucide-react';
 import { cn } from '../utils/cn';
 import { useApp } from '../contexts/useApp';
@@ -39,8 +42,27 @@ const isRouteActive = (pathname, path) =>
 
 const AppLayout = () => {
     const location = useLocation();
-    const { settings, toggleTheme, isDemoMode, switchDataMode, bootLoading, bootError, reloadAll, openExpenseDrawer } = useApp();
+    const {
+        settings,
+        toggleTheme,
+        user,
+        isAuthenticated,
+        openAuthModal,
+        signOut,
+        bootLoading,
+        bootError,
+        reloadAll,
+        openExpenseDrawer,
+    } = useApp();
     const isLight = settings.theme === 'light';
+    const initials = user?.name
+        ? user.name
+              .split(' ')
+              .filter(Boolean)
+              .slice(0, 2)
+              .map((w) => w[0].toUpperCase())
+              .join('')
+        : 'U';
 
     return (
         <div className="min-h-screen w-full overflow-x-clip flex pb-24 md:pb-0">
@@ -135,57 +157,63 @@ const AppLayout = () => {
                             <span
                                 className={cn(
                                     'w-2 h-2 rounded-full',
-                                    isDemoMode
+                                    !isAuthenticated
                                         ? 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.65)]'
                                         : 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.65)]',
                                 )}
                             />
                             <span>
-                                {isDemoMode
-                                    ? 'Test Data Sandbox · Isolated'
+                                {!isAuthenticated
+                                    ? 'Test Walkthrough · Sign in for your private tracker'
                                     : import.meta.env.VITE_DEMO_MODE === 'true'
-                                      ? 'Live Data · Saved in Browser'
-                                      : 'Live Data · SQLite'}
+                                      ? 'Private Workspace · Saved in Browser'
+                                      : 'Private Workspace · Isolated SQLite'}
                             </span>
                         </div>
                     </div>
 
                     <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-                        {/* Prominent Live vs Test Data Switcher */}
-                        <div
-                            role="group"
-                            aria-label="Data workspace mode"
-                            className="inline-flex items-center p-0.5 rounded-full border border-line bg-field shrink-0"
-                        >
-                            <button
-                                type="button"
-                                onClick={() => switchDataMode('live')}
-                                aria-pressed={!isDemoMode}
-                                className={cn(
-                                    'inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-[11px] font-semibold transition-all cursor-pointer whitespace-nowrap',
-                                    !isDemoMode
-                                        ? 'bg-emerald-500/20 text-emerald-500 shadow-xs'
-                                        : 'text-t3 hover:text-t1',
-                                )}
-                            >
-                                <Database className="w-3 h-3" />
-                                <span>Live</span>
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => switchDataMode('demo')}
-                                aria-pressed={isDemoMode}
-                                className={cn(
-                                    'inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-[11px] font-semibold transition-all cursor-pointer whitespace-nowrap',
-                                    isDemoMode
-                                        ? 'bg-amber-500/20 text-amber-500 shadow-xs'
-                                        : 'text-t3 hover:text-t1',
-                                )}
-                            >
-                                <FlaskConical className="w-3 h-3" />
-                                <span>Test<span className="hidden sm:inline"> Data</span></span>
-                            </button>
-                        </div>
+                        {!isAuthenticated ? (
+                            <>
+                                <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-500/15 border border-amber-500/25 text-amber-500 text-[11px] font-semibold">
+                                    <FlaskConical className="w-3 h-3" />
+                                    Test App
+                                </span>
+                                <Button pill variant="outline" size="sm" onClick={() => openAuthModal('signin')}>
+                                    <LogIn className="w-3.5 h-3.5" />
+                                    Sign In
+                                </Button>
+                                <Button pill size="sm" onClick={() => openAuthModal('signup')} className="hidden sm:inline-flex">
+                                    <UserPlus className="w-3.5 h-3.5" />
+                                    Sign Up
+                                </Button>
+                            </>
+                        ) : (
+                            <div className="inline-flex items-center gap-1.5">
+                                <NavLink
+                                    to="/settings?tab=account"
+                                    className="inline-flex items-center gap-2 pl-1 pr-2.5 py-1 rounded-full border border-line bg-field hover:bg-hover transition-colors"
+                                    title={`Signed in as ${user.email}`}
+                                >
+                                    <span className="h-6 w-6 rounded-full btn-liquid-primary text-[10px] font-bold text-white flex items-center justify-center shrink-0">
+                                        {initials}
+                                    </span>
+                                    <span className="text-xs font-semibold text-t1 max-w-[100px] truncate hidden sm:inline">
+                                        {user.name}
+                                    </span>
+                                </NavLink>
+                                <button
+                                    type="button"
+                                    onClick={signOut}
+                                    className="h-8 px-2.5 rounded-full border border-line bg-field hover:bg-hover text-t2 hover:text-t1 inline-flex items-center gap-1.5 text-xs font-medium cursor-pointer"
+                                    title="Sign out"
+                                    aria-label="Sign out"
+                                >
+                                    <LogOut className="w-3.5 h-3.5" />
+                                    <span className="hidden lg:inline">Sign Out</span>
+                                </button>
+                            </div>
+                        )}
 
                         <NavLink
                             to="/insights"
@@ -216,18 +244,20 @@ const AppLayout = () => {
                     </div>
                 </header>
 
-                {isDemoMode && (
+                {!isAuthenticated && (
                     <div className="px-4 sm:px-6 lg:px-10 py-2 bg-amber-500/12 border-b border-amber-500/25 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-600 dark:text-amber-300">
                         <span className="flex items-center gap-2 font-medium">
-                            <FlaskConical className="w-3.5 h-3.5 shrink-0" />
-                            Viewing <strong>Test Data</strong> sandbox. Your real <strong>Live Data</strong> stays completely separate and untouched.
+                            <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                            <span>
+                                Exploring <strong>SpendWise Walkthrough</strong> with sample test data. Sign in or create a free account for your private, empty tracker.
+                            </span>
                         </span>
                         <button
                             type="button"
-                            onClick={() => switchDataMode('live')}
+                            onClick={() => openAuthModal('signup')}
                             className="font-semibold underline underline-offset-2 hover:opacity-80 cursor-pointer shrink-0"
                         >
-                            Switch back to Live
+                            Create Free Account
                         </button>
                     </div>
                 )}
