@@ -368,6 +368,10 @@ export function createApp(
     // - Signed-in user => ALWAYS their private isolated SQLite DB (no demo access)
     // - Guest (not signed in) => Test Data walkthrough sandbox (when guestDemoDefault is true)
     app.use('/api/v1', (req: Request, res: Response, next) => {
+        // Pass through NestJS-managed & root-level OpenAPI routes cleanly
+        if (req.path === '/meta' || req.path === '/openapi.json' || req.path.startsWith('/database')) {
+            return next();
+        }
         if (authService) {
             const sessionCtx = (res.locals.sessionCtx ?? null) as
                 | ReturnType<AuthService['authenticateToken']>
