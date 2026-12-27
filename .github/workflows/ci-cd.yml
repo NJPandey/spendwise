@@ -245,3 +245,52 @@ jobs:
           done
           echo "Live smoke test failed!"
           exit 1
+
+  turso-live-verify:
+    name: 11. Live Turso Cloud Persistence Check
+    runs-on: ubuntu-latest
+    needs: [build, deploy-pages]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    env:
+      TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+      TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: fullstack-build
+      - name: Verify live Turso Cloud ping, 23 tables & write/read persistence
+        run: |
+          if [ -z "$TURSO_DATABASE_URL" ] || [ -z "$TURSO_AUTH_TOKEN" ]; then
+            echo "Turso secrets not configured; skipping live DB check."
+            exit 0
+          fi
+          node --input-type=module -e '
+            import { TursoHttpDriver } from "./backend/dist/db/drivers/turso.driver.js";
+            const driver = new TursoHttpDriver({
+              url: process.env.TURSO_DATABASE_URL,
+              authToken: process.env.TURSO_AUTH_TOKEN,
+            });
+            const ping = await driver.ping();
+            if (!ping.ok) throw new Error("Turso ping failed");
+            const tables = await driver.execute("SELECT name FROM sqlite_master WHERE type='\''table'\'' AND name NOT LIKE '\''sqlite_%'\''");
+            if (tables.rows.length < 23) throw new Error("Expected >=23 tables, found " + tables.rows.length);
+            const id = "_ci_smoke_" + Date.now();
+            const catId = "_ci_cat_" + Date.now();
+            await driver.batch([
+              { sql: "INSERT INTO categories (id, label, grp, color, icon, created_at) VALUES (?, ?, ?, ?, ?, ?)", args: [catId, "CI Smoke", "other", "#0D9488", "tag", new Date().toISOString()] },
+              { sql: "INSERT INTO expenses (id, title, amount, category_id, date, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)", args: [id, "CI Live Turso Check", 19.5, catId, "2026-12-27", new Date().toISOString(), new Date().toISOString()] },
+            ]);
+            const readBack = await driver.execute("SELECT id, title, amount FROM expenses WHERE id = ?", [id]);
+            await driver.batch([
+              { sql: "DELETE FROM expenses WHERE id = ?", args: [id] },
+              { sql: "DELETE FROM categories WHERE id = ?", args: [catId] },
+            ]);
+            if (readBack.rows.length !== 1 || Number(readBack.rows[0].amount) !== 19.5) {
+              throw new Error("Turso read-back verification failed: " + JSON.stringify(readBack.rows));
+            }
+            console.log("LIVE_TURSO_CI_OK", JSON.stringify({ latencyMs: ping.latencyMs, tables: tables.rows.length, verifiedRow: readBack.rows[0] }));
+          '
