@@ -405,11 +405,25 @@ function createSeededCollab() {
                     id: uid(),
                     ...b,
                     actualAmount: i === 0 ? 110000 : 0,
+                    advanceAmount: i === 0 ? 50000 : 0,
+                    advancePaidDate: i === 0 ? todayKey() : null,
+                    advanceMode: 'upi',
+                    dueDate: i === 0 ? futureDate(30) : null,
                     status: i === 0 ? 'deposit_paid' : 'planned',
                     vendorName: i === 0 ? 'Royal Heritage Banquet' : '',
-                    vendorPhone: '',
+                    vendorPhone: i === 0 ? '+91 98200 11223' : '',
+                    vendorEmail: i === 0 ? 'bookings@royalheritage.in' : '',
+                    vendorAddress: i === 0 ? 'Civil Lines, Jaipur' : '',
+                    lineItems:
+                        i === 0
+                            ? [
+                                  { id: uid(), name: 'Main Lawn Booking (2 days)', qty: 1, unitPrice: 140000, notes: 'Includes backup generator' },
+                                  { id: uid(), name: 'AC Banquet Hall', qty: 1, unitPrice: 55000, notes: 'Sangeet night' },
+                                  { id: uid(), name: 'Valet Parking & Security', qty: 1, unitPrice: 25000, notes: '6 staff members' },
+                              ]
+                            : [],
                     assignedTo: i === 0 ? 'You' : '',
-                    notes: i === 0 ? '50% advance booked' : '',
+                    notes: i === 0 ? 'Token paid — confirm stage lighting 15 days before.' : '',
                 })),
                 guests: [
                     { id: uid(), name: 'Sharma Family', email: '', phone: '', groupTag: 'Family', plusOnes: 3, rsvpStatus: 'confirmed', notes: '' },
@@ -573,16 +587,46 @@ function hydrateGroup(state, g) {
 }
 
 function hydrateEvent(e) {
-    const totalPlanned = round2(e.budgetItems.reduce((s, b) => s + Number(b.plannedAmount || 0), 0));
-    const totalActual = round2(e.budgetItems.reduce((s, b) => s + Number(b.actualAmount || 0), 0));
+    const budgetItems = (e.budgetItems || []).map((b) => {
+        const plannedAmount = round2(b.plannedAmount || 0);
+        const actualAmount = round2(b.actualAmount || 0);
+        const advanceAmount = round2(b.advanceAmount || 0);
+        const lineItems = Array.isArray(b.lineItems) ? b.lineItems : [];
+        const lineItemsTotal = round2(lineItems.reduce((s, it) => s + (Number(it.qty) || 1) * (Number(it.unitPrice) || 0), 0));
+        const effectiveTotal = actualAmount > 0 ? actualAmount : plannedAmount;
+        return {
+            ...b,
+            plannedAmount,
+            actualAmount,
+            advanceAmount,
+            advancePaidDate: b.advancePaidDate || null,
+            advanceMode: b.advanceMode || 'upi',
+            dueDate: b.dueDate || null,
+            vendorName: b.vendorName || '',
+            vendorPhone: b.vendorPhone || '',
+            vendorEmail: b.vendorEmail || '',
+            vendorAddress: b.vendorAddress || '',
+            lineItems,
+            lineItemsTotal,
+            balanceDue: round2(Math.max(0, effectiveTotal - advanceAmount)),
+        };
+    });
+    const totalPlanned = round2(budgetItems.reduce((s, b) => s + b.plannedAmount, 0));
+    const totalActual = round2(budgetItems.reduce((s, b) => s + b.actualAmount, 0));
+    const totalAdvance = round2(budgetItems.reduce((s, b) => s + b.advanceAmount, 0));
+    const baseForBalance = totalActual > 0 ? totalActual : totalPlanned;
+    const balanceDue = round2(Math.max(0, baseForBalance - totalAdvance));
     const confirmedGuests = e.guests.filter((g) => g.rsvpStatus === 'confirmed').reduce((s, g) => s + 1 + (g.plusOnes || 0), 0);
     const totalHeadcount = e.guests.reduce((s, g) => s + 1 + (g.plusOnes || 0), 0);
     const completedTasks = e.tasks.filter((t) => t.completed).length;
     return {
         ...e,
+        budgetItems,
         summary: {
             totalPlanned,
             totalActual,
+            totalAdvance,
+            balanceDue,
             remaining: round2(Math.max(e.budgetTotal, totalPlanned) - totalActual),
             confirmedGuests,
             totalInvitedHeads: totalHeadcount,
@@ -857,6 +901,14 @@ export function createLocalCollabApi(getSessionUser) {
                 saveCollab(state);
                 return ok(hydrateEvent(ev));
             },
+            update: (id, patch) => {
+                const state = loadCollab(isGuest());
+                const ev = state.events.find((x) => x.id === id);
+                if (!ev) throw new Error('Event not found.');
+                Object.assign(ev, patch);
+                saveCollab(state);
+                return ok(hydrateEvent(ev));
+            },
             remove: (id) => {
                 const state = loadCollab(isGuest());
                 state.events = state.events.filter((e) => e.id !== id);
@@ -867,7 +919,23 @@ export function createLocalCollabApi(getSessionUser) {
                 const state = loadCollab(isGuest());
                 const ev = state.events.find((x) => x.id === eventId);
                 if (!ev) throw new Error('Event not found.');
-                ev.budgetItems.push({ id: uid(), actualAmount: 0, vendorName: '', vendorPhone: '', status: 'planned', assignedTo: '', notes: '', ...item });
+                ev.budgetItems.push({
+                    id: uid(),
+                    actualAmount: 0,
+                    advanceAmount: 0,
+                    advancePaidDate: null,
+                    advanceMode: 'upi',
+                    dueDate: null,
+                    vendorName: '',
+                    vendorPhone: '',
+                    vendorEmail: '',
+                    vendorAddress: '',
+                    lineItems: [],
+                    status: 'planned',
+                    assignedTo: '',
+                    notes: '',
+                    ...item,
+                });
                 saveCollab(state);
                 return ok(hydrateEvent(ev));
             },

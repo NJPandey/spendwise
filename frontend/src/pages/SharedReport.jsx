@@ -189,12 +189,30 @@ const SharedReport = () => {
                             <h2 className="text-sm font-bold text-t1 mb-3">Budget & Vendors</h2>
                             <div className="divide-y divide-[var(--border-subtle)]">
                                 {p.budgetItems.map((b, i) => (
-                                    <div key={i} className="flex items-center justify-between gap-2 py-2.5 text-sm">
-                                        <div className="min-w-0">
-                                            <p className="font-medium text-t1 truncate">{b.title}</p>
-                                            <p className="text-[11px] text-t3">{b.category}{b.vendorName ? ` · ${b.vendorName}` : ''} · {b.status}</p>
+                                    <div key={i} className="py-3 space-y-1.5 text-sm">
+                                        <div className="flex items-center justify-between gap-2">
+                                            <div className="min-w-0">
+                                                <p className="font-medium text-t1 truncate">{b.title}</p>
+                                                <p className="text-[11px] text-t3">
+                                                    {b.category}
+                                                    {b.vendorName ? ` · ${b.vendorName}` : ''}
+                                                    {b.vendorPhone ? ` (${b.vendorPhone})` : ''}
+                                                    {b.advanceAmount > 0 ? ` · Token: ${fmt(b.advanceAmount, currency)}` : ''}
+                                                    {' · '}{b.status}
+                                                </p>
+                                            </div>
+                                            <span className="font-semibold text-t1 tabular-nums shrink-0">{fmt(b.actualAmount, currency)} / {fmt(b.plannedAmount, currency)}</span>
                                         </div>
-                                        <span className="font-semibold text-t1 tabular-nums shrink-0">{fmt(b.actualAmount, currency)} / {fmt(b.plannedAmount, currency)}</span>
+                                        {Array.isArray(b.lineItems) && b.lineItems.length > 0 && (
+                                            <div className="pl-3 border-l-2 border-teal-500/30 space-y-0.5 text-[11px] text-t2">
+                                                {b.lineItems.map((li, j) => (
+                                                    <div key={j} className="flex items-center justify-between gap-2">
+                                                        <span>{li.name} ({li.qty} × {fmt(li.unitPrice, currency)})</span>
+                                                        <span className="tabular-nums font-medium">{fmt((Number(li.qty) || 1) * (Number(li.unitPrice) || 0), currency)}</span>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        )}
                                     </div>
                                 ))}
                             </div>
