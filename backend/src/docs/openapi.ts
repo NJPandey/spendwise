@@ -232,7 +232,7 @@ export function renderSwaggerUiHtml(specUrl = '/api/openapi.json'): string {
   <title>SpendWise API Dashboard — Swagger UI</title>
   <link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5.20.1/swagger-ui.css" crossorigin="anonymous" />
   <style>
-    body { margin: 0; background: #090e1a; }
+    body { margin: 0; background: #f8fafc; }
     .topbar { background: #0f172a !important; }
     .swagger-ui .topbar .download-url-wrapper .select-label select { border-color: #14b8a6; }
   </style>
