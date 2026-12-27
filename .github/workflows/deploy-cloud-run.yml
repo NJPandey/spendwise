@@ -1,9 +1,24 @@
-# Optional Google Cloud Run deployment (Always Free tier in us-central1)
-# Trigger manually via GitHub Actions or push to main once GCP secrets are set.
+# Automatic Google Cloud Run deployment on every merge to main.
+# Uses our hardened non-root node:22-slim Dockerfile and Turso Cloud DB secrets.
+#
+# Required GitHub Repository Secrets (for standard GCP projects with billing):
+#   - GCP_PROJECT_ID (e.g. your own Google Cloud project ID)
+#   - GCP_SA_KEY     (Service Account JSON key with roles/run.admin + roles/iam.serviceAccountUser)
+#   - TURSO_DATABASE_URL, TURSO_AUTH_TOKEN (already configured!)
+#
+# Optional GitHub Variables:
+#   - GCP_REGION (default: us-central1 — Always Free tier eligible)
+#   - FIREBASE_PROJECT_ID (enables optional Firestore real-time notification fan-out)
 name: Deploy to Google Cloud Run
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
+
+concurrency:
+  group: deploy-cloud-run-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -18,27 +33,38 @@ jobs:
     name: Deploy NestJS + React container to Cloud Run
     runs-on: ubuntu-latest
     steps:
-      - name: Check Cloud Run configuration
+      - name: Check Cloud Run secrets
+        id: check
         env:
           GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
           GCP_SA_KEY: ${{ secrets.GCP_SA_KEY }}
         run: |
           if [ -z "$GCP_PROJECT_ID" ] || [ -z "$GCP_SA_KEY" ]; then
-            echo "Set GCP_PROJECT_ID and GCP_SA_KEY secrets before running Cloud Run deploy."
-            exit 1
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "GCP_PROJECT_ID / GCP_SA_KEY not set — skipping automatic Cloud Run deploy."
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
           fi
 
       - uses: actions/checkout@v7
+        if: steps.check.outputs.configured == 'true'
 
       - name: Authenticate to Google Cloud
+        if: steps.check.outputs.configured == 'true'
         uses: google-github-actions/auth@v2
         with:
           credentials_json: ${{ secrets.GCP_SA_KEY }}
 
       - name: Set up gcloud CLI
+        if: steps.check.outputs.configured == 'true'
         uses: google-github-actions/setup-gcloud@v2
 
-      - name: Deploy from hardened Dockerfile (scales to zero, Always Free region)
+      - name: Deploy hardened Dockerfile to Cloud Run (scales to zero)
+        if: steps.check.outputs.configured == 'true'
+        env:
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+          TURSO_AUTH_TOKEN_RO: ${{ secrets.TURSO_AUTH_TOKEN_RO }}
         run: |
           gcloud run deploy "${SERVICE_NAME}" \
             --project "${{ secrets.GCP_PROJECT_ID }}" \
@@ -50,5 +76,19 @@ jobs:
             --cpu 1 \
             --memory 512Mi \
             --port 4000 \
-            --set-env-vars "NODE_ENV=production,DB_DRIVER=turso,TRUST_PROXY=true,FIREBASE_PROJECT_ID=${{ vars.FIREBASE_PROJECT_ID || '' }}" \
-            --set-secrets "TURSO_DATABASE_URL=TURSO_DATABASE_URL:latest,TURSO_AUTH_TOKEN=TURSO_AUTH_TOKEN:latest"
+            --set-env-vars "NODE_ENV=production,DB_DRIVER=turso,DB_PATH=/tmp/spendwise/spendwise.db,TRUST_PROXY=true,FIREBASE_PROJECT_ID=${{ vars.FIREBASE_PROJECT_ID || '' }},TURSO_DATABASE_URL=${TURSO_DATABASE_URL},TURSO_AUTH_TOKEN=${TURSO_AUTH_TOKEN},TURSO_AUTH_TOKEN_RO=${TURSO_AUTH_TOKEN_RO}" \
+            --quiet
+
+      - name: Post-deploy live health & Turso verification
+        if: steps.check.outputs.configured == 'true'
+        run: |
+          SERVICE_URL=$(gcloud run services describe "${SERVICE_NAME}" \
+            --project "${{ secrets.GCP_PROJECT_ID }}" \
+            --region "${GCP_REGION}" \
+            --format="value(status.url)" \
+            --quiet)
+          echo "Cloud Run live URL: ${SERVICE_URL}"
+          curl -sf "${SERVICE_URL}/api/v1/health" | head -c 500
+          echo ""
+          curl -sf "${SERVICE_URL}/api/v1/database/health" | head -c 500
+          echo ""
