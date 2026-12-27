@@ -136,9 +136,7 @@ h1, h2, h3, .font-display {
 }
 
 .liquid-panel {
-  background: var(--surface-elevated);
-  backdrop-filter: blur(28px) saturate(160%);
-  -webkit-backdrop-filter: blur(28px) saturate(160%);
+  background: var(--surface-solid);
   border: 1px solid var(--border-strong);
   box-shadow: var(--specular-top), var(--shadow-pop);
 }

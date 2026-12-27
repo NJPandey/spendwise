@@ -666,18 +666,6 @@ export class CollabService {
             .prepare('SELECT * FROM event_members WHERE event_id = ? ORDER BY created_at ASC')
             .all(eventId) as Array<Record<string, unknown>>;
 
-        const totalPlanned = roundMoney(budgetItems.reduce((s, b) => s + Number(b.planned_amount), 0));
-        const totalActual = roundMoney(budgetItems.reduce((s, b) => s + Number(b.actual_amount), 0));
-        const totalAdvance = roundMoney(budgetItems.reduce((s, b) => s + Number(b.advance_amount ?? 0), 0));
-        const budgetTotal = roundMoney(Number(row.budget_total));
-        const baseForBalance = totalActual > 0 ? totalActual : totalPlanned;
-        const balanceDue = roundMoney(Math.max(0, baseForBalance - totalAdvance));
-        const confirmedGuests = guests
-            .filter((g) => g.rsvp_status === 'confirmed')
-            .reduce((s, g) => s + 1 + Number(g.plus_ones || 0), 0);
-        const totalInvitedHeads = guests.reduce((s, g) => s + 1 + Number(g.plus_ones || 0), 0);
-        const completedTasks = tasks.filter((t) => Number(t.completed) === 1).length;
-
         const parseLineItems = (raw: unknown) => {
             try {
                 const parsed = JSON.parse(String(raw || '[]'));
@@ -686,6 +674,48 @@ export class CollabService {
                 return [];
             }
         };
+        const budgetTotal = roundMoney(Number(row.budget_total));
+
+        const hydratedItems = budgetItems.map((b) => {
+            const plannedAmount = roundMoney(Number(b.planned_amount));
+            const actualAmount = roundMoney(Number(b.actual_amount));
+            const advanceAmount = roundMoney(Number(b.advance_amount ?? 0));
+            const lineItems = parseLineItems(b.line_items_json);
+            const lineItemsTotal = roundMoney(
+                lineItems.reduce((s: number, it: { qty?: number; unitPrice?: number }) => s + (Number(it.qty) || 1) * (Number(it.unitPrice) || 0), 0),
+            );
+            const effectiveTotal = actualAmount > 0 ? actualAmount : plannedAmount;
+            return {
+                id: String(b.id),
+                category: String(b.category),
+                title: String(b.title),
+                plannedAmount,
+                actualAmount,
+                advanceAmount,
+                advancePaidDate: b.advance_paid_date ? String(b.advance_paid_date) : null,
+                advanceMode: String(b.advance_mode ?? 'upi'),
+                balanceDue: roundMoney(Math.max(0, effectiveTotal - advanceAmount)),
+                dueDate: b.due_date ? String(b.due_date) : null,
+                vendorName: String(b.vendor_name ?? ''),
+                vendorPhone: String(b.vendor_phone ?? ''),
+                vendorEmail: String(b.vendor_email ?? ''),
+                vendorAddress: String(b.vendor_address ?? ''),
+                lineItems,
+                lineItemsTotal,
+                status: String(b.status),
+                assignedTo: String(b.assigned_to ?? ''),
+                notes: String(b.notes ?? ''),
+            };
+        });
+        const totalPlanned = roundMoney(hydratedItems.reduce((s, b) => s + b.plannedAmount, 0));
+        const totalActual = roundMoney(hydratedItems.reduce((s, b) => s + b.actualAmount, 0));
+        const totalAdvance = roundMoney(hydratedItems.reduce((s, b) => s + b.advanceAmount, 0));
+        const balanceDue = roundMoney(hydratedItems.reduce((s, b) => s + b.balanceDue, 0));
+        const confirmedGuests = guests
+            .filter((g) => g.rsvp_status === 'confirmed')
+            .reduce((s, g) => s + 1 + Number(g.plus_ones || 0), 0);
+        const totalInvitedHeads = guests.reduce((s, g) => s + 1 + Number(g.plus_ones || 0), 0);
+        const completedTasks = tasks.filter((t) => Number(t.completed) === 1).length;
 
         return {
             id: eventId,
@@ -720,37 +750,7 @@ export class CollabService {
                 email: String(m.email ?? ''),
                 role: String(m.role),
             })),
-            budgetItems: budgetItems.map((b) => {
-                const plannedAmount = roundMoney(Number(b.planned_amount));
-                const actualAmount = roundMoney(Number(b.actual_amount));
-                const advanceAmount = roundMoney(Number(b.advance_amount ?? 0));
-                const lineItems = parseLineItems(b.line_items_json);
-                const lineItemsTotal = roundMoney(
-                    lineItems.reduce((s: number, it: { qty?: number; unitPrice?: number }) => s + (Number(it.qty) || 1) * (Number(it.unitPrice) || 0), 0),
-                );
-                const effectiveTotal = actualAmount > 0 ? actualAmount : plannedAmount;
-                return {
-                    id: String(b.id),
-                    category: String(b.category),
-                    title: String(b.title),
-                    plannedAmount,
-                    actualAmount,
-                    advanceAmount,
-                    advancePaidDate: b.advance_paid_date ? String(b.advance_paid_date) : null,
-                    advanceMode: String(b.advance_mode ?? 'upi'),
-                    balanceDue: roundMoney(Math.max(0, effectiveTotal - advanceAmount)),
-                    dueDate: b.due_date ? String(b.due_date) : null,
-                    vendorName: String(b.vendor_name ?? ''),
-                    vendorPhone: String(b.vendor_phone ?? ''),
-                    vendorEmail: String(b.vendor_email ?? ''),
-                    vendorAddress: String(b.vendor_address ?? ''),
-                    lineItems,
-                    lineItemsTotal,
-                    status: String(b.status),
-                    assignedTo: String(b.assigned_to ?? ''),
-                    notes: String(b.notes ?? ''),
-                };
-            }),
+            budgetItems: hydratedItems,
             guests: guests.map((g) => ({
                 id: String(g.id),
                 name: String(g.name),

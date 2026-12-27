@@ -36,6 +36,7 @@ describe('localCollabAdapter Promise contract (GitHub Pages mode)', () => {
         const pub = await api.reports.getPublic(shared.data.token);
         expect(pub.data.title).toBe('Test Share');
         await api.reports.revoke(shared.data.token);
+        await expect(api.reports.getPublic('invalid-token-999')).rejects.toThrow(/invalid or has been revoked/i);
     });
 
     it('runs full Splitwise and Event Planner workflows in browser-local mode', async () => {

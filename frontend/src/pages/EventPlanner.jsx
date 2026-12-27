@@ -56,7 +56,7 @@ const EventPlanner = () => {
     const [events, setEvents] = useState([]);
     const [loading, setLoading] = useState(true);
     const [activeEventId, setActiveEventId] = useState(searchParams.get('event') || null);
-    const [tab, setTab] = useState('budget');
+    const [tab, setTab] = useState(() => searchParams.get('tab') || 'budget');
     const [statusFilter, setStatusFilter] = useState('all');
 
     const [showCreate, setShowCreate] = useState(false);
@@ -124,8 +124,22 @@ const EventPlanner = () => {
 
     const selectEvent = (id) => {
         setActiveEventId(id);
-        setSearchParams({ event: id }, { replace: true });
+        setSearchParams({ event: id, tab });
     };
+
+    const selectTab = (nextTab) => {
+        setTab(nextTab);
+        if (activeEventId) setSearchParams({ event: activeEventId, tab: nextTab });
+    };
+
+    useEffect(() => {
+        const qpEv = searchParams.get('event');
+        const qpTab = searchParams.get('tab');
+        Promise.resolve().then(() => {
+            if (qpEv && events.some((e) => e.id === qpEv)) setActiveEventId(qpEv);
+            if (qpTab && ['budget', 'guests', 'tasks'].includes(qpTab)) setTab(qpTab);
+        });
+    }, [searchParams, events]);
 
     const startFromTemplate = (type) => {
         const tpl = templates.find((t) => t.type === type);
@@ -244,9 +258,12 @@ const EventPlanner = () => {
 
     const handleDeleteBudgetItem = async (itemId) => {
         if (!activeEvent) return;
+        const item = activeEvent.budgetItems.find((b) => b.id === itemId);
+        if (!window.confirm(`Delete spending item "${item?.title || 'this item'}"?`)) return;
         try {
             await api.events.deleteBudgetItem(activeEvent.id, itemId);
             await loadAll();
+            notify('Spending item deleted', 'info');
         } catch (err) {
             notify(err.message || 'Failed to delete item', 'error');
         }
@@ -338,7 +355,34 @@ const EventPlanner = () => {
 
     return (
         <div className="space-y-6 animate-fade-up">
-            <Breadcrumbs items={[{ label: 'Overview', to: '/' }, { label: 'Event Planner' }]} />
+            <Breadcrumbs
+                items={[
+                    { label: 'Overview', to: '/' },
+                    {
+                        label: 'Event Planner',
+                        to: '/events',
+                        onClick: () => {
+                            setTab('budget');
+                            setStatusFilter('all');
+                        },
+                    },
+                    ...(activeEvent
+                        ? [
+                              {
+                                  label: activeEvent.title,
+                                  to: `/events?event=${activeEvent.id}&tab=budget`,
+                                  onClick: () => {
+                                      setTab('budget');
+                                      setStatusFilter('all');
+                                  },
+                              },
+                              {
+                                  label: tab === 'guests' ? 'Guests & RSVP' : tab === 'tasks' ? 'Checklist' : 'Budget & Vendors',
+                              },
+                          ]
+                        : []),
+                ]}
+            />
 
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
@@ -493,7 +537,7 @@ const EventPlanner = () => {
                                         <button
                                             key={t.id}
                                             type="button"
-                                            onClick={() => setTab(t.id)}
+                                            onClick={() => selectTab(t.id)}
                                             className={cn(
                                                 'px-3.5 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer',
                                                 tab === t.id ? 'bg-teal-500/15 text-teal-500' : 'text-t2 hover:text-t1 hover:bg-hover',

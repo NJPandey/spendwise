@@ -340,7 +340,11 @@ const Settings = () => {
             <Breadcrumbs
                 items={[
                     { label: 'Overview', to: '/' },
-                    { label: 'Settings', to: '/settings' },
+                    {
+                        label: 'Settings',
+                        to: '/settings',
+                        onClick: () => setActiveTab('general'),
+                    },
                     { label: tabLabels[activeTab] },
                 ]}
             />

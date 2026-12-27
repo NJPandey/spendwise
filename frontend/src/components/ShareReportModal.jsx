@@ -27,7 +27,10 @@ const EXPIRY_OPTIONS = [
 
 const buildShareUrl = (token) => {
     const isHash = import.meta.env.VITE_DEMO_MODE === 'true';
-    const base = `${window.location.origin}${window.location.pathname.replace(/\/$/, '')}`;
+    const pathWithSlash = window.location.pathname.endsWith('/')
+        ? window.location.pathname
+        : `${window.location.pathname}/`;
+    const base = `${window.location.origin}${pathWithSlash}`;
     return isHash ? `${base}#/shared/${token}` : `${window.location.origin}/shared/${token}`;
 };
 

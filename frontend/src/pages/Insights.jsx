@@ -32,7 +32,7 @@ import { getCurrentMonthKey } from '../utils/format';
 import { cn } from '../utils/cn';
 
 const Insights = () => {
-    const { formatCurrency, dataVersion, notify } = useApp();
+    const { formatCurrency, dataVersion, notify, categoryMap } = useApp();
     const [monthKey, setMonthKey] = useState(getCurrentMonthKey());
     const [report, setReport] = useState(null);
     const [loading, setLoading] = useState(true);
@@ -195,7 +195,7 @@ const Insights = () => {
                     {report.tips.slice(0, 5).map((tip) => (
                         <Link
                             key={tip.id}
-                            to={tip.actionPath}
+                            to={tip.actionPath === '/insights' ? '/planner' : tip.actionPath}
                             className="flex items-start justify-between gap-4 px-5 py-4 hover:bg-hover transition-colors group"
                         >
                             <div className="flex items-start gap-3 min-w-0">
@@ -342,11 +342,16 @@ const Insights = () => {
                 payload={{
                     monthKey,
                     healthScore: report.healthScore,
-                    totalSpent: (report.trimmableCategories || []).reduce((s, c) => s + Number(c.actual || 0), 0),
-                    categories: (report.trimmableCategories || []).map((c) => ({ name: c.categoryName || c.name || c.categoryId, actual: c.actual })),
+                    totalSpent:
+                        report.totalSpent ??
+                        Object.values(report.buckets || {}).reduce((s, b) => s + Number(b?.actual || 0), 0),
+                    categories: (report.trimmableCategories || []).map((c) => ({
+                        name: categoryMap?.get(c.categoryId)?.label || c.categoryName || c.label || c.categoryId,
+                        actual: c.actual,
+                    })),
                 }}
                 excelRows={(report.trimmableCategories || []).map((c) => ({
-                    Category: c.categoryName || c.name || c.categoryId,
+                    Category: categoryMap?.get(c.categoryId)?.label || c.categoryName || c.label || c.categoryId,
                     Actual: c.actual,
                 }))}
                 excelSheetName="Monthly Report"
