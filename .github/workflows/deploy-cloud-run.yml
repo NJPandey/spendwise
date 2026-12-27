@@ -17,8 +17,17 @@ jobs:
   deploy-cloud-run:
     name: Deploy NestJS + React container to Cloud Run
     runs-on: ubuntu-latest
-    if: ${{ secrets.GCP_PROJECT_ID != '' }}
     steps:
+      - name: Check Cloud Run configuration
+        env:
+          GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+          GCP_SA_KEY: ${{ secrets.GCP_SA_KEY }}
+        run: |
+          if [ -z "$GCP_PROJECT_ID" ] || [ -z "$GCP_SA_KEY" ]; then
+            echo "Set GCP_PROJECT_ID and GCP_SA_KEY secrets before running Cloud Run deploy."
+            exit 1
+          fi
+
       - uses: actions/checkout@v7
 
       - name: Authenticate to Google Cloud
