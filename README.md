@@ -2,8 +2,9 @@
 
 **Enterprise-grade personal finance, liquid monthly budgets, future cashflow planning, Splitwise group sync, and Event Planner** — built as a clean **React 19 + NestJS 12** npm workspaces monorepo.
 
-- **Live Demo (Docker-built → GitHub Pages):** https://njpandey.github.io/spendwise/
-- **Live API Dashboard (Swagger UI / OpenAPI 3.1):** https://njpandey.github.io/spendwise/api-docs/ *(local backend: `http://localhost:4000/api/docs` · spec: `/api/openapi.json`)*
+- **Live Full-Stack App (Render + Turso Cloud):** https://spendwise-n39u.onrender.com/
+- **Live API Dashboard (Swagger UI / OpenAPI 3.1):** https://spendwise-n39u.onrender.com/api/docs/ *(static mirror: https://njpandey.github.io/spendwise/api-docs/ · spec: `/api/openapi.json`)*
+- **Live Static Demo (GitHub Pages):** https://njpandey.github.io/spendwise/
 - **Container Image (GHCR):** `ghcr.io/njpandey/spendwise:latest`
 - **Wiki & Guides:** https://github.com/NJPandey/spendwise/wiki
 

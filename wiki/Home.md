@@ -2,8 +2,9 @@
 
 Welcome to the **SpendWise** documentation wiki!
 
-- **Live Demo:** https://njpandey.github.io/spendwise/
-- **API Dashboard (Swagger UI):** https://njpandey.github.io/spendwise/api-docs/
+- **Live Full-Stack App (Render + Turso Cloud):** https://spendwise-n39u.onrender.com/
+- **Live API Dashboard (Swagger UI):** https://spendwise-n39u.onrender.com/api/docs/
+- **Static Demo Mirror (GitHub Pages):** https://njpandey.github.io/spendwise/
 - **Repository:** https://github.com/NJPandey/spendwise
 - **Docker Image:** `ghcr.io/njpandey/spendwise:latest`
 
