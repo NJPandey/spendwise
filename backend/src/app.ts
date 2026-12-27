@@ -37,6 +37,7 @@ import { AuthService } from './modules/auth/auth.service.js';
 import { createAuthRouter, extractSessionToken } from './modules/auth/auth.routes.js';
 import { CollabService, GUEST_ACTOR } from './modules/collab/collab.service.js';
 import { createCollabRouter } from './modules/collab/collab.routes.js';
+import { OPENAPI_SPEC, renderSwaggerUiHtml } from './docs/openapi.js';
 
 export interface WorkspaceServices {
     categories: CategoriesService;
@@ -335,6 +336,16 @@ export function createApp(
         const target = resolveHeaderMode(req) === 'demo' && demoBundle ? ensureDemoReady() : live;
         res.setHeader('X-SpendWise-Mode', target === demoBundle ? 'demo' : 'live');
         target.router(req, res, next);
+    });
+
+    // Interactive OpenAPI 3.1 / Swagger UI Dashboard (single source of truth)
+    app.get(['/api/openapi.json', '/api/v1/openapi.json'], (_req, res) => {
+        res.json(OPENAPI_SPEC);
+    });
+    app.get(['/api/docs', '/api/docs/'], (_req, res) => {
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.setHeader('Content-Security-Policy', "default-src 'self' https://unpkg.com; style-src 'self' 'unsafe-inline' https://unpkg.com; script-src 'self' 'unsafe-inline' https://unpkg.com; img-src 'self' data: https:;");
+        res.send(renderSwaggerUiHtml('/api/openapi.json'));
     });
 
     // Serve built React SPA in production when dist/ exists (works from any cwd)

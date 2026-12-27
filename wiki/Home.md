@@ -3,6 +3,7 @@
 Welcome to the **SpendWise** documentation wiki!
 
 - **Live Demo:** https://njpandey.github.io/spendwise/
+- **API Dashboard (Swagger UI):** https://njpandey.github.io/spendwise/api-docs/
 - **Repository:** https://github.com/NJPandey/spendwise
 - **Docker Image:** `ghcr.io/njpandey/spendwise:latest`
 

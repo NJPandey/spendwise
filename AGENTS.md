@@ -34,6 +34,12 @@ This file defines repository-specific rules, workflows, and architectural invari
    - `SegmentedControl` supports `sm | md` (no `xs`).
    - Always pass `isAnimationActive={false}` on Recharts series to keep rendering instant and E2E deterministic.
 
+## API Dashboard (Single Source of Truth)
+- OpenAPI 3.1 spec: `backend/src/docs/openapi.ts`
+- Local / Docker live Swagger UI: `http://localhost:4000/api/docs` (raw spec: `/api/openapi.json`)
+- GitHub Pages static Swagger UI: `https://njpandey.github.io/spendwise/api-docs/` (`frontend/public/openapi.json`)
+- Whenever adding/changing a route, update `backend/src/docs/openapi.ts` and regenerate `frontend/public/openapi.json`.
+
 ## Essential Commands
 Run from repo root:
 ```bash
