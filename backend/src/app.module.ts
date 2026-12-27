@@ -2,12 +2,15 @@ import 'reflect-metadata';
 import { Controller, Get, Inject, Injectable, Module, type OnModuleDestroy } from '@nestjs/common';
 import type { AppDatabase } from './db/connection.js';
 import type { AppConfig } from './config/env.js';
+import type { DbClient } from './db/database.interface.js';
+import { DatabaseModule } from './modules/database/database.module.js';
 
 export const APP_RUNTIME_TOKEN = Symbol('APP_RUNTIME_TOKEN');
 
 export interface AppRuntimeContext {
     config: AppConfig;
     dbs: AppDatabase[];
+    dbClient?: DbClient | null;
     closeUserWorkspaces: () => void;
 }
 
@@ -53,6 +56,7 @@ export class MetaController {
 
 export function createAppModule(runtime: AppRuntimeContext | null = null) {
     @Module({
+        imports: [DatabaseModule.forRoot(runtime?.config ?? null, runtime?.dbClient ?? null)],
         controllers: [MetaController],
         providers: [
             {
@@ -69,6 +73,7 @@ export function createAppModule(runtime: AppRuntimeContext | null = null) {
 }
 
 @Module({
+    imports: [DatabaseModule],
     controllers: [MetaController],
     providers: [
         {
