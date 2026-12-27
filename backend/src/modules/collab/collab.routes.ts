@@ -79,16 +79,31 @@ const createEventSchema = z.object({
     ).optional().default([]),
 });
 
+const lineItemSchema = z.object({
+    id: z.string().optional(),
+    name: z.string().trim().min(1).max(120),
+    qty: z.coerce.number().finite().positive().max(100000).default(1),
+    unitPrice: z.coerce.number().finite().min(0).max(1_000_000_000).default(0),
+    notes: z.string().trim().max(200).optional().default(''),
+});
+
 const budgetItemSchema = z.object({
     category: z.string().trim().min(1).max(40),
     title: z.string().trim().min(1).max(120),
     plannedAmount: z.coerce.number().finite().min(0),
     actualAmount: z.coerce.number().finite().min(0).optional().default(0),
+    advanceAmount: z.coerce.number().finite().min(0).optional().default(0),
+    advancePaidDate: z.string().nullable().optional(),
+    advanceMode: z.enum(['upi', 'card', 'netbanking', 'cash', 'wallet', 'cheque']).optional().default('upi'),
+    dueDate: z.string().nullable().optional(),
     vendorName: z.string().trim().max(80).optional().default(''),
     vendorPhone: z.string().trim().max(30).optional().default(''),
+    vendorEmail: z.string().trim().max(120).optional().default(''),
+    vendorAddress: z.string().trim().max(200).optional().default(''),
+    lineItems: z.array(lineItemSchema).optional().default([]),
     status: z.enum(['planned', 'booked', 'deposit_paid', 'paid']).optional().default('planned'),
     assignedTo: z.string().trim().max(60).optional().default(''),
-    notes: z.string().trim().max(300).optional().default(''),
+    notes: z.string().trim().max(500).optional().default(''),
 });
 
 const guestSchema = z.object({
@@ -106,6 +121,17 @@ const taskSchema = z.object({
     dueDate: z.string().nullable().optional(),
     assignedTo: z.string().trim().max(60).optional().default(''),
     priority: z.enum(['high', 'normal', 'low']).optional().default('normal'),
+});
+
+const eventPatchSchema = z.object({
+    title: z.string().trim().min(1).max(100).optional(),
+    type: z.enum(['wedding', 'birthday', 'ceremonial', 'kitty_party', 'anniversary', 'housewarming', 'baby_shower', 'custom']).optional(),
+    eventDate: z.string().refine(isValidDateKey, 'Invalid event date').optional(),
+    location: z.string().trim().max(160).optional(),
+    guestTarget: z.coerce.number().int().min(1).max(10000).optional(),
+    budgetTotal: z.coerce.number().finite().min(0).optional(),
+    description: z.string().trim().max(400).optional(),
+    status: z.enum(['planning', 'active', 'completed', 'cancelled']).optional(),
 });
 
 const budgetItemPatchSchema = budgetItemSchema.partial();
@@ -202,6 +228,11 @@ export function createCollabRouter(
     router.post('/events', validate(createEventSchema, 'body'), asyncHandler(async (req, res) => {
         const { service, actor } = getActor(req);
         sendOk(res, service.createEvent(actor, req.body), 201);
+    }));
+
+    router.patch('/events/:id', validate(eventPatchSchema, 'body'), asyncHandler(async (req, res) => {
+        const { service } = getActor(req);
+        sendOk(res, service.updateEvent(String(req.params.id), req.body));
     }));
 
     router.delete('/events/:id', asyncHandler(async (req, res) => {

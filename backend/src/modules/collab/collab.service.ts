@@ -668,12 +668,24 @@ export class CollabService {
 
         const totalPlanned = roundMoney(budgetItems.reduce((s, b) => s + Number(b.planned_amount), 0));
         const totalActual = roundMoney(budgetItems.reduce((s, b) => s + Number(b.actual_amount), 0));
+        const totalAdvance = roundMoney(budgetItems.reduce((s, b) => s + Number(b.advance_amount ?? 0), 0));
         const budgetTotal = roundMoney(Number(row.budget_total));
+        const baseForBalance = totalActual > 0 ? totalActual : totalPlanned;
+        const balanceDue = roundMoney(Math.max(0, baseForBalance - totalAdvance));
         const confirmedGuests = guests
             .filter((g) => g.rsvp_status === 'confirmed')
             .reduce((s, g) => s + 1 + Number(g.plus_ones || 0), 0);
         const totalInvitedHeads = guests.reduce((s, g) => s + 1 + Number(g.plus_ones || 0), 0);
         const completedTasks = tasks.filter((t) => Number(t.completed) === 1).length;
+
+        const parseLineItems = (raw: unknown) => {
+            try {
+                const parsed = JSON.parse(String(raw || '[]'));
+                return Array.isArray(parsed) ? parsed : [];
+            } catch {
+                return [];
+            }
+        };
 
         return {
             id: eventId,
@@ -694,6 +706,8 @@ export class CollabService {
             summary: {
                 totalPlanned,
                 totalActual,
+                totalAdvance,
+                balanceDue,
                 remaining: roundMoney((budgetTotal > 0 ? budgetTotal : totalPlanned) - totalActual),
                 confirmedGuests,
                 totalInvitedHeads,
@@ -706,18 +720,37 @@ export class CollabService {
                 email: String(m.email ?? ''),
                 role: String(m.role),
             })),
-            budgetItems: budgetItems.map((b) => ({
-                id: String(b.id),
-                category: String(b.category),
-                title: String(b.title),
-                plannedAmount: roundMoney(Number(b.planned_amount)),
-                actualAmount: roundMoney(Number(b.actual_amount)),
-                vendorName: String(b.vendor_name ?? ''),
-                vendorPhone: String(b.vendor_phone ?? ''),
-                status: String(b.status),
-                assignedTo: String(b.assigned_to ?? ''),
-                notes: String(b.notes ?? ''),
-            })),
+            budgetItems: budgetItems.map((b) => {
+                const plannedAmount = roundMoney(Number(b.planned_amount));
+                const actualAmount = roundMoney(Number(b.actual_amount));
+                const advanceAmount = roundMoney(Number(b.advance_amount ?? 0));
+                const lineItems = parseLineItems(b.line_items_json);
+                const lineItemsTotal = roundMoney(
+                    lineItems.reduce((s: number, it: { qty?: number; unitPrice?: number }) => s + (Number(it.qty) || 1) * (Number(it.unitPrice) || 0), 0),
+                );
+                const effectiveTotal = actualAmount > 0 ? actualAmount : plannedAmount;
+                return {
+                    id: String(b.id),
+                    category: String(b.category),
+                    title: String(b.title),
+                    plannedAmount,
+                    actualAmount,
+                    advanceAmount,
+                    advancePaidDate: b.advance_paid_date ? String(b.advance_paid_date) : null,
+                    advanceMode: String(b.advance_mode ?? 'upi'),
+                    balanceDue: roundMoney(Math.max(0, effectiveTotal - advanceAmount)),
+                    dueDate: b.due_date ? String(b.due_date) : null,
+                    vendorName: String(b.vendor_name ?? ''),
+                    vendorPhone: String(b.vendor_phone ?? ''),
+                    vendorEmail: String(b.vendor_email ?? ''),
+                    vendorAddress: String(b.vendor_address ?? ''),
+                    lineItems,
+                    lineItemsTotal,
+                    status: String(b.status),
+                    assignedTo: String(b.assigned_to ?? ''),
+                    notes: String(b.notes ?? ''),
+                };
+            }),
             guests: guests.map((g) => ({
                 id: String(g.id),
                 name: String(g.name),
@@ -870,6 +903,33 @@ export class CollabService {
         return { deletedId: eventId };
     }
 
+    updateEvent(eventId: string, patch: Record<string, unknown>) {
+        const existing = this.db
+            .prepare('SELECT * FROM events WHERE id = ?')
+            .get(eventId) as Record<string, unknown> | undefined;
+        if (!existing) throw new NotFoundError('Event not found.');
+        this.db
+            .prepare(`
+                UPDATE events
+                SET title = ?, type = ?, event_date = ?, location = ?, guest_target = ?,
+                    budget_total = ?, description = ?, status = ?, updated_at = ?
+                WHERE id = ?
+            `)
+            .run(
+                String(patch.title ?? existing.title).trim(),
+                String(patch.type ?? existing.type),
+                String(patch.eventDate ?? existing.event_date),
+                patch.location !== undefined ? String(patch.location).trim() : String(existing.location ?? ''),
+                patch.guestTarget !== undefined ? Math.max(1, Number(patch.guestTarget)) : Number(existing.guest_target),
+                patch.budgetTotal !== undefined ? roundMoney(Number(patch.budgetTotal)) : Number(existing.budget_total),
+                patch.description !== undefined ? String(patch.description).trim() : String(existing.description ?? ''),
+                String(patch.status ?? existing.status),
+                new Date().toISOString(),
+                eventId,
+            );
+        return this.getEvent(eventId);
+    }
+
     addBudgetItem(
         eventId: string,
         input: {
@@ -877,8 +937,15 @@ export class CollabService {
             title: string;
             plannedAmount: number;
             actualAmount?: number;
+            advanceAmount?: number;
+            advancePaidDate?: string | null;
+            advanceMode?: string;
+            dueDate?: string | null;
             vendorName?: string;
             vendorPhone?: string;
+            vendorEmail?: string;
+            vendorAddress?: string;
+            lineItems?: Array<{ id?: string; name: string; qty: number; unitPrice: number; notes?: string }>;
             status?: string;
             assignedTo?: string;
             notes?: string;
@@ -886,12 +953,21 @@ export class CollabService {
     ) {
         this.getEvent(eventId);
         const now = new Date().toISOString();
+        const normalizedLines = (input.lineItems ?? []).map((it) => ({
+            id: it.id || crypto.randomUUID(),
+            name: it.name.trim(),
+            qty: Math.max(0.01, Number(it.qty) || 1),
+            unitPrice: roundMoney(Number(it.unitPrice) || 0),
+            notes: it.notes?.trim() ?? '',
+        }));
         this.db
             .prepare(`
                 INSERT INTO event_budget_items (
-                    id, event_id, category, title, planned_amount, actual_amount, vendor_name,
-                    vendor_phone, status, assigned_to, notes, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    id, event_id, category, title, planned_amount, actual_amount,
+                    advance_amount, advance_paid_date, advance_mode, due_date,
+                    vendor_name, vendor_phone, vendor_email, vendor_address,
+                    line_items_json, status, assigned_to, notes, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             `)
             .run(
                 crypto.randomUUID(),
@@ -900,8 +976,15 @@ export class CollabService {
                 input.title.trim(),
                 roundMoney(input.plannedAmount),
                 roundMoney(input.actualAmount ?? 0),
+                roundMoney(input.advanceAmount ?? 0),
+                input.advancePaidDate ?? null,
+                input.advanceMode ?? 'upi',
+                input.dueDate ?? null,
                 input.vendorName?.trim() ?? '',
                 input.vendorPhone?.trim() ?? '',
+                input.vendorEmail?.trim() ?? '',
+                input.vendorAddress?.trim() ?? '',
+                JSON.stringify(normalizedLines),
                 input.status ?? 'planned',
                 input.assignedTo?.trim() ?? '',
                 input.notes?.trim() ?? '',
@@ -916,11 +999,28 @@ export class CollabService {
             .prepare('SELECT * FROM event_budget_items WHERE id = ? AND event_id = ?')
             .get(itemId, eventId) as Record<string, unknown> | undefined;
         if (!existing) throw new NotFoundError('Budget item not found.');
+
+        let nextLineItemsJson = String(existing.line_items_json ?? '[]');
+        if (Array.isArray(patch.lineItems)) {
+            const normalized = (patch.lineItems as Array<{ id?: string; name?: string; qty?: number; unitPrice?: number; notes?: string }>)
+                .filter((it) => String(it.name ?? '').trim())
+                .map((it) => ({
+                    id: it.id || crypto.randomUUID(),
+                    name: String(it.name ?? '').trim(),
+                    qty: Math.max(0.01, Number(it.qty) || 1),
+                    unitPrice: roundMoney(Number(it.unitPrice) || 0),
+                    notes: String(it.notes ?? '').trim(),
+                }));
+            nextLineItemsJson = JSON.stringify(normalized);
+        }
+
         this.db
             .prepare(`
                 UPDATE event_budget_items
                 SET title = ?, category = ?, planned_amount = ?, actual_amount = ?,
-                    vendor_name = ?, vendor_phone = ?, status = ?, assigned_to = ?, notes = ?, updated_at = ?
+                    advance_amount = ?, advance_paid_date = ?, advance_mode = ?, due_date = ?,
+                    vendor_name = ?, vendor_phone = ?, vendor_email = ?, vendor_address = ?,
+                    line_items_json = ?, status = ?, assigned_to = ?, notes = ?, updated_at = ?
                 WHERE id = ?
             `)
             .run(
@@ -928,8 +1028,15 @@ export class CollabService {
                 String(patch.category ?? existing.category),
                 patch.plannedAmount !== undefined ? roundMoney(Number(patch.plannedAmount)) : Number(existing.planned_amount),
                 patch.actualAmount !== undefined ? roundMoney(Number(patch.actualAmount)) : Number(existing.actual_amount),
+                patch.advanceAmount !== undefined ? roundMoney(Number(patch.advanceAmount)) : Number(existing.advance_amount ?? 0),
+                patch.advancePaidDate !== undefined ? (patch.advancePaidDate ? String(patch.advancePaidDate) : null) : (existing.advance_paid_date ? String(existing.advance_paid_date) : null),
+                String(patch.advanceMode ?? existing.advance_mode ?? 'upi'),
+                patch.dueDate !== undefined ? (patch.dueDate ? String(patch.dueDate) : null) : (existing.due_date ? String(existing.due_date) : null),
                 patch.vendorName !== undefined ? String(patch.vendorName) : String(existing.vendor_name ?? ''),
                 patch.vendorPhone !== undefined ? String(patch.vendorPhone) : String(existing.vendor_phone ?? ''),
+                patch.vendorEmail !== undefined ? String(patch.vendorEmail) : String(existing.vendor_email ?? ''),
+                patch.vendorAddress !== undefined ? String(patch.vendorAddress) : String(existing.vendor_address ?? ''),
+                nextLineItemsJson,
                 String(patch.status ?? existing.status),
                 patch.assignedTo !== undefined ? String(patch.assignedTo) : String(existing.assigned_to ?? ''),
                 patch.notes !== undefined ? String(patch.notes) : String(existing.notes ?? ''),
@@ -1246,7 +1353,23 @@ export class CollabService {
         this.addGuest(bday.id, { name: 'Arjun Nair', groupTag: 'Friends', rsvpStatus: 'confirmed', plusOnes: 1 });
         this.addGuest(bday.id, { name: 'Meera Kapoor', groupTag: 'Family', rsvpStatus: 'maybe', plusOnes: 0 });
         if (bday.budgetItems[0]) {
-            this.updateBudgetItem(bday.id, bday.budgetItems[0].id, { actualAmount: 7500, status: 'deposit_paid', vendorName: 'Skyline Bistro' });
+            this.updateBudgetItem(bday.id, bday.budgetItems[0].id, {
+                actualAmount: 7500,
+                advanceAmount: 3000,
+                advancePaidDate: getTodayKey(),
+                advanceMode: 'upi',
+                status: 'deposit_paid',
+                vendorName: 'Skyline Bistro',
+                vendorPhone: '+91 98450 22334',
+                vendorEmail: 'events@skylinebistro.in',
+                vendorAddress: '100 Feet Road, Indiranagar',
+                lineItems: [
+                    { name: 'Rooftop Table Reservation', qty: 1, unitPrice: 4000, notes: '28 seats' },
+                    { name: 'Custom Cake & Candles', qty: 1, unitPrice: 2500, notes: 'Chocolate truffle' },
+                    { name: 'Welcome Drinks', qty: 2, unitPrice: 500, notes: 'Pitchers' },
+                ],
+                notes: 'Token paid via UPI — confirm playlist 2 days prior.',
+            });
         }
 
         this.createEvent(GUEST_ACTOR, {

@@ -216,11 +216,40 @@ describe('Collab API: Splitwise Sync, Event Planner & Shareable Reports', () => 
         expect(ev.budgetItems.length).toBeGreaterThan(0);
         expect(ev.tasks.length).toBeGreaterThan(0);
 
-        // Record actual spend on first budget item, then sync to Splitwise
-        await alice
+        // Record actual spend, token/advance payment, vendor contact & itemized breakdown
+        const updRes = await alice
             .patch(`/api/v1/events/${ev.id}/budget/${ev.budgetItems[0].id}`)
-            .send({ actualAmount: 5000, status: 'paid' })
+            .send({
+                actualAmount: 5000,
+                advanceAmount: 2000,
+                advancePaidDate: '2026-10-20',
+                advanceMode: 'upi',
+                vendorName: 'Sharma Florists',
+                vendorPhone: '+91 98111 22334',
+                vendorEmail: 'sharma@flowers.in',
+                vendorAddress: 'Sector 18 Market',
+                lineItems: [
+                    { name: 'Marigold Garlands', qty: 10, unitPrice: 200, notes: 'Fresh' },
+                    { name: 'Stage Lighting', qty: 1, unitPrice: 3000, notes: 'LED' },
+                ],
+                status: 'deposit_paid',
+            })
             .expect(200);
+        const updatedItem = updRes.body.data.budgetItems[0];
+        expect(updatedItem.advanceAmount).toBe(2000);
+        expect(updatedItem.balanceDue).toBe(3000);
+        expect(updatedItem.vendorPhone).toBe('+91 98111 22334');
+        expect(updatedItem.lineItems).toHaveLength(2);
+        expect(updatedItem.lineItemsTotal).toBe(5000);
+        expect(updRes.body.data.summary.totalAdvance).toBe(2000);
+
+        // Edit event details via PATCH /api/v1/events/:id
+        const editEvRes = await alice
+            .patch(`/api/v1/events/${ev.id}`)
+            .send({ location: 'Home Courtyard', status: 'active' })
+            .expect(200);
+        expect(editEvRes.body.data.location).toBe('Home Courtyard');
+        expect(editEvRes.body.data.status).toBe('active');
 
         const syncRes = await alice.post(`/api/v1/events/${ev.id}/sync-splitwise`).expect(201);
         expect(syncRes.body.data.created).toBe(true);

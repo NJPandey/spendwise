@@ -185,6 +185,7 @@ const restApi = {
         list: () => request('/events'),
         get: (id) => request(`/events/${encodeURIComponent(id)}`),
         create: (data) => request('/events', { method: 'POST', body: JSON.stringify(data) }),
+        update: (id, data) => request(`/events/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(data) }),
         remove: (id) => request(`/events/${encodeURIComponent(id)}`, { method: 'DELETE' }),
         addBudgetItem: (eventId, data) => request(`/events/${encodeURIComponent(eventId)}/budget`, { method: 'POST', body: JSON.stringify(data) }),
         updateBudgetItem: (eventId, itemId, data) =>

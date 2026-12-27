@@ -109,8 +109,16 @@ describe('localCollabAdapter Promise contract (GitHub Pages mode)', () => {
             title: 'Chocolate Truffle',
             plannedAmount: 2000,
             actualAmount: 1800,
+            advanceAmount: 500,
+            vendorName: 'Sweet Oven',
+            vendorPhone: '+91 98000 00001',
+            lineItems: [{ id: 'li1', name: '2kg Tier Cake', qty: 1, unitPrice: 1800, notes: '' }],
         });
         const addedItem = withBudget.data.budgetItems[withBudget.data.budgetItems.length - 1];
+        expect(addedItem.advanceAmount).toBe(500);
+        expect(addedItem.balanceDue).toBe(1300);
+        expect(addedItem.lineItemsTotal).toBe(1800);
+        await api.events.update(ev.id, { location: 'Rooftop Lounge', status: 'active' });
         await api.events.updateBudgetItem(ev.id, addedItem.id, { status: 'paid' });
 
         const withGuest = await api.events.addGuest(ev.id, { name: 'Riya', plusOnes: 1 });

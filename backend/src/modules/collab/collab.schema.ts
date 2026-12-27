@@ -1,5 +1,12 @@
 import type { AppDatabase } from '../../db/connection.js';
 
+function ensureColumn(db: AppDatabase, table: string, column: string, definition: string): void {
+    const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+    if (!cols.some((c) => c.name === column)) {
+        db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition};`);
+    }
+}
+
 export function initCollabSchema(db: AppDatabase): void {
     db.exec(`
         CREATE TABLE IF NOT EXISTS split_groups (
@@ -117,6 +124,13 @@ export function initCollabSchema(db: AppDatabase): void {
             actual_amount REAL NOT NULL DEFAULT 0 CHECK (actual_amount >= 0),
             vendor_name TEXT NOT NULL DEFAULT '',
             vendor_phone TEXT NOT NULL DEFAULT '',
+            vendor_email TEXT NOT NULL DEFAULT '',
+            vendor_address TEXT NOT NULL DEFAULT '',
+            advance_amount REAL NOT NULL DEFAULT 0 CHECK (advance_amount >= 0),
+            advance_paid_date TEXT,
+            advance_mode TEXT NOT NULL DEFAULT 'upi',
+            due_date TEXT,
+            line_items_json TEXT NOT NULL DEFAULT '[]',
             status TEXT NOT NULL DEFAULT 'planned' CHECK (status IN ('planned', 'booked', 'deposit_paid', 'paid')),
             assigned_to TEXT NOT NULL DEFAULT '',
             notes TEXT NOT NULL DEFAULT '',
@@ -191,4 +205,13 @@ export function initCollabSchema(db: AppDatabase): void {
         CREATE INDEX IF NOT EXISTS idx_event_guests_event_rsvp ON event_guests(event_id, rsvp_status);
         CREATE INDEX IF NOT EXISTS idx_event_tasks_event_completed ON event_tasks(event_id, completed, priority);
     `);
+
+    // Idempotent schema upgrades for existing SQLite databases
+    ensureColumn(db, 'event_budget_items', 'vendor_email', "TEXT NOT NULL DEFAULT ''");
+    ensureColumn(db, 'event_budget_items', 'vendor_address', "TEXT NOT NULL DEFAULT ''");
+    ensureColumn(db, 'event_budget_items', 'advance_amount', 'REAL NOT NULL DEFAULT 0');
+    ensureColumn(db, 'event_budget_items', 'advance_paid_date', 'TEXT');
+    ensureColumn(db, 'event_budget_items', 'advance_mode', "TEXT NOT NULL DEFAULT 'upi'");
+    ensureColumn(db, 'event_budget_items', 'due_date', 'TEXT');
+    ensureColumn(db, 'event_budget_items', 'line_items_json', "TEXT NOT NULL DEFAULT '[]'");
 }
