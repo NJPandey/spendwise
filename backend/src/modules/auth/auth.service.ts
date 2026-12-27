@@ -18,6 +18,7 @@ import {
 import { toUserDTO, type AuthRepository } from './auth.repository.js';
 
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+const SESSION_PURGE_INTERVAL_MS = 10 * 60 * 1000; // 10 minutes
 
 export interface AuthSessionContext {
     user: UserDTO;
@@ -30,6 +31,8 @@ export interface AuthLifecycleHooks {
 }
 
 export class AuthService {
+    private lastPurgeAt = 0;
+
     constructor(
         private readonly repo: AuthRepository,
         private readonly hooks: AuthLifecycleHooks = {},
@@ -75,7 +78,7 @@ export class AuthService {
         }
 
         this.repo.touchLastLogin(row.id);
-        this.repo.purgeExpiredSessions();
+        this.maybePurgeExpiredSessions();
         const refreshed = this.repo.findUserById(row.id)!;
         const { token, expiresAt } = this.issueSession(row.id, userAgent);
         return { user: toUserDTO(refreshed), token, expiresAt };
@@ -149,6 +152,13 @@ export class AuthService {
         this.repo.deleteUser(userId);
         this.hooks.onUserDeleted?.(userId);
         return { deleted: true };
+    }
+
+    private maybePurgeExpiredSessions() {
+        const now = Date.now();
+        if (now - this.lastPurgeAt < SESSION_PURGE_INTERVAL_MS) return;
+        this.lastPurgeAt = now;
+        this.repo.purgeExpiredSessions();
     }
 
     private issueSession(userId: string, userAgent: string): { token: string; expiresAt: string } {

@@ -40,6 +40,11 @@ export function getTursoSchemaPath(): string {
     return candidates.find((p) => fs.existsSync(p)) ?? fallback;
 }
 
+let cachedTursoSchemaSql: string | null = null;
+
 export function loadTursoSchemaSql(): string {
-    return fs.readFileSync(getTursoSchemaPath(), 'utf8');
+    if (cachedTursoSchemaSql === null) {
+        cachedTursoSchemaSql = fs.readFileSync(getTursoSchemaPath(), 'utf8');
+    }
+    return cachedTursoSchemaSql;
 }

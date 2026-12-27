@@ -66,12 +66,13 @@ const ExpenseDrawerForm = ({ initialData, onClose }) => {
     const handleSubmit = async (e) => {
         e.preventDefault();
         const amount = parseFloat(form.amount);
-        if (!form.title.trim() || !Number.isFinite(amount) || amount <= 0) return;
+        if (!Number.isFinite(amount) || amount <= 0) return;
+        const resolvedTitle = form.title.trim() || selectedCat?.label || 'Expense';
 
         try {
             setSubmitting(true);
             const payload = {
-                title: form.title.trim(),
+                title: resolvedTitle,
                 amount,
                 category: form.category,
                 date: form.date,
@@ -210,11 +211,10 @@ const ExpenseDrawerForm = ({ initialData, onClose }) => {
                 <div className="grid grid-cols-1 sm:grid-cols-5 gap-3">
                     <div className="sm:col-span-3">
                         <Input
-                            label="Note / Title"
-                            placeholder="e.g. Morning coffee, Groceries..."
+                            label="Note / Title (optional)"
+                            placeholder={selectedCat ? `Defaults to ${selectedCat.label}` : 'e.g. Morning coffee, Groceries...'}
                             value={form.title}
                             onChange={(e) => setForm((p) => ({ ...p, title: e.target.value }))}
-                            required
                         />
                     </div>
                     <div className="sm:col-span-2">

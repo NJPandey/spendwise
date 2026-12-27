@@ -2,6 +2,8 @@
 // Provides 100% parity with /api/v1/splits, /api/v1/events, /api/v1/notifications/collab, /api/v1/reports
 // for GitHub Pages static demo mode.
 
+import { getTodayKey } from '../utils/format';
+
 const COLLAB_STORAGE_KEY = 'spendwise_collab_v1';
 
 const EVENT_TEMPLATES = [
@@ -161,7 +163,12 @@ const EVENT_TEMPLATES = [
 const uid = () => (globalThis.crypto?.randomUUID ? crypto.randomUUID() : `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const normEmail = (e) => String(e || '').trim().toLowerCase();
-const todayKey = () => new Date().toISOString().slice(0, 10);
+const todayKey = () => getTodayKey();
+const toCents = (n) => Math.round((Number(n) || 0) * 100);
+const getCollabStorageKey = (user) => {
+    const ns = user?.id || user?.userId || normEmail(user?.email) || 'demo';
+    return `${COLLAB_STORAGE_KEY}_${ns}`;
+};
 const personKeyOf = (name, email) => (normEmail(email) ? `email:${normEmail(email)}` : `name:${String(name || '').trim().toLowerCase()}`);
 const ok = (data) => Promise.resolve({ data });
 const fail = (msg) => Promise.reject(new Error(msg));
@@ -173,7 +180,11 @@ function getActor(getSessionUser) {
 }
 
 function computeShares(amount, method, allocations) {
-    const totalPaise = Math.round(Number(amount) * 100);
+    const numAmount = Number(amount);
+    if (!Number.isFinite(numAmount) || numAmount <= 0) {
+        throw new Error('Expense amount must be a positive number.');
+    }
+    const totalPaise = Math.round(numAmount * 100);
     if (!allocations.length) throw new Error('Select at least one member to split with.');
     if (method === 'equal') {
         const base = Math.floor(totalPaise / allocations.length);
@@ -184,28 +195,34 @@ function computeShares(amount, method, allocations) {
             return { memberId: a.memberId, shareInput: 1, amount: p / 100 };
         });
     }
+    for (const a of allocations) {
+        const v = Number(a.value);
+        if (!Number.isFinite(v) || v < 0) {
+            throw new Error('Allocation values must be non-negative finite numbers.');
+        }
+    }
     if (method === 'exact') {
         const res = allocations.map((a) => ({ memberId: a.memberId, shareInput: round2(a.value), amount: round2(a.value) }));
-        const sum = round2(res.reduce((s, r) => s + r.amount, 0));
-        if (Math.abs(sum - round2(amount)) > 0.02) throw new Error(`Exact shares (${sum}) must equal total (${round2(amount)}).`);
+        const sumCents = res.reduce((s, r) => s + toCents(r.amount), 0);
+        if (Math.abs(sumCents - totalPaise) > 1) throw new Error(`Exact shares (${round2(sumCents / 100)}) must equal total (${round2(numAmount)}).`);
         return res;
     }
     if (method === 'percent') {
-        const sumPct = allocations.reduce((s, a) => s + (Number(a.value) || 0), 0);
+        const sumPct = allocations.reduce((s, a) => s + Number(a.value), 0);
         if (Math.abs(sumPct - 100) > 0.05) throw new Error(`Percentages (${round2(sumPct)}%) must add up to 100%.`);
         let used = 0;
         return allocations.map((a, i) => {
-            const p = i === allocations.length - 1 ? totalPaise - used : Math.round((totalPaise * (Number(a.value) || 0)) / 100);
+            const p = i === allocations.length - 1 ? totalPaise - used : Math.round((totalPaise * Number(a.value)) / 100);
             used += p;
             return { memberId: a.memberId, shareInput: round2(a.value), amount: p / 100 };
         });
     }
     // shares
-    const totalWeight = allocations.reduce((s, a) => s + (Number(a.value) || 0), 0);
+    const totalWeight = allocations.reduce((s, a) => s + Number(a.value), 0);
     if (totalWeight <= 0) throw new Error('Total shares must be greater than 0.');
     let used = 0;
     return allocations.map((a, i) => {
-        const w = Number(a.value) || 0;
+        const w = Number(a.value);
         const p = i === allocations.length - 1 ? totalPaise - used : Math.round((totalPaise * w) / totalWeight);
         used += p;
         return { memberId: a.memberId, shareInput: round2(w), amount: p / 100 };
@@ -213,14 +230,14 @@ function computeShares(amount, method, allocations) {
 }
 
 function simplifyDebts(balances) {
-    const creditors = balances.filter((b) => b.net > 0.01).map((b) => ({ ...b })).sort((a, b) => b.net - a.net);
-    const debtors = balances.filter((b) => b.net < -0.01).map((b) => ({ ...b, net: Math.abs(b.net) })).sort((a, b) => b.net - a.net);
+    const creditors = balances.filter((b) => toCents(b.net) > 0).map((b) => ({ ...b, netCents: toCents(b.net) })).sort((a, b) => b.netCents - a.netCents);
+    const debtors = balances.filter((b) => toCents(b.net) < 0).map((b) => ({ ...b, netCents: Math.abs(toCents(b.net)) })).sort((a, b) => b.netCents - a.netCents);
     const transfers = [];
     let i = 0;
     let j = 0;
     while (i < debtors.length && j < creditors.length) {
-        const amt = round2(Math.min(debtors[i].net, creditors[j].net));
-        if (amt > 0.01) {
+        const amtCents = Math.min(debtors[i].netCents, creditors[j].netCents);
+        if (amtCents > 0) {
             transfers.push({
                 fromKey: debtors[i].personKey,
                 fromName: debtors[i].name,
@@ -228,13 +245,13 @@ function simplifyDebts(balances) {
                 toKey: creditors[j].personKey,
                 toName: creditors[j].name,
                 toEmail: creditors[j].email,
-                amount: amt,
+                amount: amtCents / 100,
             });
         }
-        debtors[i].net = round2(debtors[i].net - amt);
-        creditors[j].net = round2(creditors[j].net - amt);
-        if (debtors[i].net <= 0.01) i++;
-        if (creditors[j].net <= 0.01) j++;
+        debtors[i].netCents -= amtCents;
+        creditors[j].netCents -= amtCents;
+        if (debtors[i].netCents <= 0) i++;
+        if (creditors[j].netCents <= 0) j++;
     }
     return transfers;
 }
@@ -277,7 +294,7 @@ function createSeededCollab() {
     const futureDate = (days) => {
         const d = new Date();
         d.setDate(d.getDate() + days);
-        return d.toISOString().slice(0, 10);
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     };
 
     const weddingTpl = EVENT_TEMPLATES[0];
@@ -507,21 +524,21 @@ function createSeededCollab() {
     };
 }
 
-function loadCollab(isGuest) {
+function loadCollabByKey(key, isGuest) {
     try {
-        const raw = localStorage.getItem(COLLAB_STORAGE_KEY);
+        const raw = localStorage.getItem(key);
         if (raw) return JSON.parse(raw);
     } catch {
         // ignore
     }
     const seed = isGuest ? createSeededCollab() : { groups: [], events: [], notifications: [], reports: [] };
-    saveCollab(seed);
+    saveCollabByKey(key, seed);
     return seed;
 }
 
-function saveCollab(state) {
+function saveCollabByKey(key, state) {
     try {
-        localStorage.setItem(COLLAB_STORAGE_KEY, JSON.stringify(state));
+        localStorage.setItem(key, JSON.stringify(state));
     } catch {
         // ignore
     }
@@ -627,7 +644,7 @@ function hydrateEvent(e) {
             totalActual,
             totalAdvance,
             balanceDue,
-            remaining: round2(Math.max(e.budgetTotal, totalPlanned) - totalActual),
+            remaining: round2((e.budgetTotal > 0 ? e.budgetTotal : totalPlanned) - totalActual),
             confirmedGuests,
             totalInvitedHeads: totalHeadcount,
             completedTasks,
@@ -638,6 +655,9 @@ function hydrateEvent(e) {
 
 export function createLocalCollabApi(getSessionUser) {
     const isGuest = () => !getSessionUser?.();
+    const getKey = () => getCollabStorageKey(getSessionUser?.());
+    const loadCollab = (isG) => loadCollabByKey(getKey(), isG);
+    const saveCollab = (state) => saveCollabByKey(getKey(), state);
     const pushNotif = (state, actor, { title, message, level = 'info', entityType, entityId, actionPath, actionLabel }) => {
         state.notifications.unshift({
             id: uid(),
@@ -728,7 +748,12 @@ export function createLocalCollabApi(getSessionUser) {
                 if (!g) throw new Error('Split group not found.');
                 const payer = g.members.find((m) => m.id === input.paidByMemberId);
                 if (!payer) throw new Error('Payer must belong to this group.');
-                const computed = computeShares(input.amount, input.splitMethod || 'equal', input.allocations || []);
+                let computed;
+                try {
+                    computed = computeShares(input.amount, input.splitMethod || 'equal', input.allocations || []);
+                } catch (err) {
+                    return fail(err.message);
+                }
                 const expId = uid();
                 const now = new Date().toISOString();
                 g.expenses.unshift({
@@ -1130,6 +1155,9 @@ export function createLocalCollabApi(getSessionUser) {
                 const state = loadCollab(isGuest());
                 const r = state.reports.find((x) => x.token === token && !x.revoked);
                 if (!r) return fail('This shared report link is invalid or has been revoked.');
+                if (r.expiresAt && new Date(r.expiresAt).getTime() <= Date.now()) {
+                    return fail('This shared report link has expired.');
+                }
                 r.viewsCount += 1;
                 saveCollab(state);
                 return ok(r);

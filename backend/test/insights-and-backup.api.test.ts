@@ -55,6 +55,7 @@ describe('Insights & Backup API', () => {
         expect(report.status).toBe(200);
         expect(report.body.data.healthScore).toBeGreaterThan(50);
         expect(report.body.data.trend.length).toBe(6);
+        expect(dash.body.data.savingsRatePct).toBe(report.body.data.savingsRatePct);
 
         const overDiningTip = report.body.data.tips.find((t: { id: string }) => t.id === 'over-dining');
         expect(overDiningTip).toBeDefined();

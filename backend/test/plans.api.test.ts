@@ -121,4 +121,22 @@ describe('Monthly Plans & Recurring API', () => {
         expect(copyRes.body.data.income).toBe(80000);
         expect(copyRes.body.data.plannedItems.length).toBe(2);
     });
+
+    it('deduplicates manual recurring planned items when copy-previous is called twice', async () => {
+        await request(app).post('/api/v1/plans/2026-04/items').send({
+            title: 'Society Maintenance',
+            amount: 3500,
+            category: 'housing',
+            dueDate: '2026-04-10',
+            isRecurring: true,
+        });
+
+        const firstCopy = await request(app).post('/api/v1/plans/2026-05/copy-previous');
+        expect(firstCopy.status).toBe(200);
+        expect(firstCopy.body.data.plannedItems).toHaveLength(1);
+
+        const secondCopy = await request(app).post('/api/v1/plans/2026-05/copy-previous');
+        expect(secondCopy.status).toBe(200);
+        expect(secondCopy.body.data.plannedItems).toHaveLength(1);
+    });
 });

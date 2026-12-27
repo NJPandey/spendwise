@@ -100,6 +100,47 @@ describe('Pluggable Database Drivers & Turso/libSQL Support', () => {
         expect(result.rows).toEqual([{ id: 'e1', amount: 199.5, title: 'Coffee' }]);
     });
 
+    it('retries transient 503 errors in TursoHttpDriver before succeeding', async () => {
+        const mockFetch = vi
+            .fn()
+            .mockResolvedValueOnce({
+                ok: false,
+                status: 503,
+                text: async () => 'Service Unavailable',
+            })
+            .mockResolvedValueOnce({
+                ok: true,
+                json: async () => ({
+                    results: [
+                        {
+                            type: 'ok',
+                            response: {
+                                type: 'execute',
+                                result: {
+                                    cols: [{ name: 'ok' }],
+                                    rows: [[{ type: 'integer', value: '1' }]],
+                                    affected_row_count: 0,
+                                    last_insert_rowid: null,
+                                },
+                            },
+                        },
+                        { type: 'ok', response: { type: 'close' } },
+                    ],
+                }),
+            });
+
+        const driver = new TursoHttpDriver({
+            url: 'libsql://spendwise-demo.turso.io',
+            authToken: 'test-token-123456',
+            fetchImpl: mockFetch as unknown as typeof fetch,
+            maxRetries: 1,
+        });
+
+        const ping = await driver.ping();
+        expect(ping.ok).toBe(true);
+        expect(mockFetch).toHaveBeenCalledTimes(2);
+    });
+
     it('validates driver factory configuration errors clearly', () => {
         expect(() =>
             createDatabaseDriver({ driver: 'turso' }),

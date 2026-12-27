@@ -37,6 +37,8 @@ const Insights = () => {
     const [report, setReport] = useState(null);
     const [loading, setLoading] = useState(true);
     const [showSim, setShowSim] = useState(true);
+    const [showAllTips, setShowAllTips] = useState(false);
+    const [showAllTrimmable, setShowAllTrimmable] = useState(false);
     const [showShare, setShowShare] = useState(false);
     const [cutPcts, setCutPcts] = useState({});
 
@@ -69,14 +71,19 @@ const Insights = () => {
         };
     }, [loadReport, dataVersion]);
 
+    const visibleTrimmable = useMemo(() => {
+        if (!report?.trimmableCategories) return [];
+        return showAllTrimmable ? report.trimmableCategories : report.trimmableCategories.slice(0, 4);
+    }, [report, showAllTrimmable]);
+
     const sim = useMemo(() => {
-        if (!report) return { monthly: 0, yearly: 0 };
-        const monthly = report.trimmableCategories.reduce(
+        if (!visibleTrimmable.length) return { monthly: 0, yearly: 0 };
+        const monthly = visibleTrimmable.reduce(
             (sum, c) => sum + (c.actual * (cutPcts[c.categoryId] ?? 0)) / 100,
             0,
         );
         return { monthly: Math.round(monthly), yearly: Math.round(monthly * 12) };
-    }, [report, cutPcts]);
+    }, [visibleTrimmable, cutPcts]);
 
     if (loading && !report) {
         return <div className="py-24 text-center text-xs text-t3">Analyzing your cashflow...</div>;
@@ -185,42 +192,111 @@ const Insights = () => {
                 </Card>
             </div>
 
+            {/* Health Score 4-Pillar Breakdown */}
+            {report.scoreBreakdown && (
+                <Card className="p-5 sm:p-6 space-y-3">
+                    <h2 className="text-sm font-bold font-display text-t1">Health Score Breakdown</h2>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                        {(Array.isArray(report.scoreBreakdown)
+                            ? report.scoreBreakdown
+                            : Object.entries(report.scoreBreakdown).map(([key, val]) => ({
+                                  key,
+                                  label: typeof val === 'object' && val?.label ? val.label : key.replace(/([A-Z])/g, ' $1').replace(/^./, (c) => c.toUpperCase()),
+                                  score: typeof val === 'object' ? Number(val?.score ?? 0) : Number(val ?? 0),
+                                  max: typeof val === 'object' ? Number(val?.max ?? 25) : 25,
+                              }))
+                        ).map((pillar) => {
+                            const max = pillar.max || 25;
+                            const pct = max > 0 ? Math.min(100, (pillar.score / max) * 100) : 0;
+                            return (
+                                <div key={pillar.key || pillar.label} className="space-y-1.5">
+                                    <div className="flex items-center justify-between text-xs gap-2">
+                                        <span className="font-medium text-t2 truncate">{pillar.label}</span>
+                                        <span className="font-bold text-t1 tabular-nums shrink-0">
+                                            {Math.round(pillar.score)}/{max}
+                                        </span>
+                                    </div>
+                                    <LiquidProgress
+                                        value={pct}
+                                        tone={pct >= 75 ? 'positive' : pct >= 45 ? 'caution' : 'alert'}
+                                        height="h-2"
+                                        aria-label={`${pillar.label}: ${Math.round(pillar.score)} out of ${max}`}
+                                    />
+                                </div>
+                            );
+                        })}
+                    </div>
+                </Card>
+            )}
+
             {/* Recommendations */}
             <Card className="overflow-hidden">
-                <div className="px-5 py-4 border-b border-line flex items-center gap-2">
-                    <Sparkles className="w-4 h-4 text-teal-500" />
-                    <h2 className="text-sm font-bold font-display text-t1">Smart Saving Advice</h2>
+                <div className="px-5 py-4 border-b border-line flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                        <Sparkles className="w-4 h-4 text-accent" />
+                        <h2 className="text-sm font-bold font-display text-t1">Smart Saving Advice</h2>
+                    </div>
+                    {report.tips.length > 5 && (
+                        <button
+                            type="button"
+                            onClick={() => setShowAllTips((v) => !v)}
+                            className="text-xs font-semibold text-accent hover:underline cursor-pointer"
+                        >
+                            {showAllTips ? 'Show fewer' : `Show all (${report.tips.length})`}
+                        </button>
+                    )}
                 </div>
                 <div className="divide-y divide-[var(--border-subtle)]">
-                    {report.tips.slice(0, 5).map((tip) => (
-                        <Link
-                            key={tip.id}
-                            to={tip.actionPath === '/insights' ? '/planner' : tip.actionPath}
-                            className="flex items-start justify-between gap-4 px-5 py-4 hover:bg-hover transition-colors group"
-                        >
-                            <div className="flex items-start gap-3 min-w-0">
-                                {tip.severity === 'positive' ? (
-                                    <CheckCircle2 className="w-4.5 h-4.5 text-emerald-500 mt-0.5 shrink-0" />
-                                ) : tip.severity === 'high' ? (
-                                    <AlertTriangle className="w-4.5 h-4.5 text-rose-500 mt-0.5 shrink-0" />
-                                ) : (
-                                    <AlertCircle className="w-4.5 h-4.5 text-amber-500 mt-0.5 shrink-0" />
-                                )}
-                                <div className="min-w-0">
-                                    <p className="text-sm font-semibold text-t1">{tip.title}</p>
-                                    <p className="text-xs text-t2 mt-0.5 leading-relaxed">{tip.message}</p>
+                    {(showAllTips ? report.tips : report.tips.slice(0, 5)).map((tip) => {
+                        const rowContent = (
+                            <>
+                                <div className="flex items-start gap-3 min-w-0">
+                                    {tip.severity === 'positive' ? (
+                                        <CheckCircle2 className="w-4.5 h-4.5 text-emerald-500 mt-0.5 shrink-0" />
+                                    ) : tip.severity === 'high' ? (
+                                        <AlertTriangle className="w-4.5 h-4.5 text-rose-500 mt-0.5 shrink-0" />
+                                    ) : (
+                                        <AlertCircle className="w-4.5 h-4.5 text-amber-500 mt-0.5 shrink-0" />
+                                    )}
+                                    <div className="min-w-0">
+                                        <p className="text-sm font-semibold text-t1">{tip.title}</p>
+                                        <p className="text-xs text-t2 mt-0.5 leading-relaxed">{tip.message}</p>
+                                    </div>
                                 </div>
-                            </div>
-                            <div className="shrink-0 flex items-center gap-2">
-                                {tip.monthlySavingsPotential > 0 && (
-                                    <span className="hidden sm:inline-block text-xs font-semibold text-emerald-500 tabular-nums px-2 py-0.5 rounded-full bg-emerald-500/12">
-                                        +{formatCurrency(tip.monthlySavingsPotential)}/mo
-                                    </span>
-                                )}
-                                <ChevronRight className="w-4 h-4 text-t3 group-hover:text-t1" />
-                            </div>
-                        </Link>
-                    ))}
+                                <div className="shrink-0 flex items-center gap-2">
+                                    {tip.monthlySavingsPotential > 0 && (
+                                        <span className="hidden sm:inline-block text-xs font-semibold text-emerald-500 tabular-nums px-2 py-0.5 rounded-full bg-emerald-500/12">
+                                            +{formatCurrency(tip.monthlySavingsPotential)}/mo
+                                        </span>
+                                    )}
+                                    <ChevronRight className="w-4 h-4 text-t3 group-hover:text-t1" />
+                                </div>
+                            </>
+                        );
+                        return tip.actionPath === '/insights' ? (
+                            <button
+                                key={tip.id}
+                                type="button"
+                                onClick={() => {
+                                    setShowSim(true);
+                                    setTimeout(() => {
+                                        document.getElementById('simulator')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                                    }, 50);
+                                }}
+                                className="w-full text-left flex items-start justify-between gap-4 px-5 py-4 hover:bg-hover transition-colors group cursor-pointer"
+                            >
+                                {rowContent}
+                            </button>
+                        ) : (
+                            <Link
+                                key={tip.id}
+                                to={tip.actionPath}
+                                className="flex items-start justify-between gap-4 px-5 py-4 hover:bg-hover transition-colors group"
+                            >
+                                {rowContent}
+                            </Link>
+                        );
+                    })}
                 </div>
             </Card>
 
@@ -261,14 +337,15 @@ const Insights = () => {
                     </div>
                 </Card>
 
-                <Card className="overflow-hidden flex flex-col">
+                <Card id="simulator" className="overflow-hidden flex flex-col">
                     <button
                         type="button"
                         onClick={() => setShowSim((v) => !v)}
+                        aria-expanded={showSim}
                         className="px-5 py-4 flex items-center justify-between border-b border-line hover:bg-hover transition-colors cursor-pointer"
                     >
                         <span className="flex items-center gap-2 text-sm font-bold font-display text-t1">
-                            <Sliders className="w-4 h-4 text-teal-500" />
+                            <Sliders className="w-4 h-4 text-accent" />
                             What-If Savings Simulator
                         </span>
                         <ChevronDown className={cn('w-4 h-4 text-t3 transition-transform', showSim && 'rotate-180')} />
@@ -283,7 +360,7 @@ const Insights = () => {
                             ) : (
                                 <>
                                     <div className="space-y-4">
-                                        {report.trimmableCategories.slice(0, 4).map((cat) => {
+                                        {visibleTrimmable.map((cat) => {
                                             const pct = cutPcts[cat.categoryId] ?? 0;
                                             const saved = (cat.actual * pct) / 100;
                                             return (
@@ -302,6 +379,7 @@ const Insights = () => {
                                                         min="0"
                                                         max="50"
                                                         step="5"
+                                                        aria-label={`Cut percentage for ${cat.label}`}
                                                         value={pct}
                                                         onChange={(e) =>
                                                             setCutPcts((p) => ({
@@ -314,6 +392,17 @@ const Insights = () => {
                                                 </div>
                                             );
                                         })}
+                                        {report.trimmableCategories.length > 4 && (
+                                            <button
+                                                type="button"
+                                                onClick={() => setShowAllTrimmable((v) => !v)}
+                                                className="text-xs font-semibold text-accent hover:underline cursor-pointer"
+                                            >
+                                                {showAllTrimmable
+                                                    ? 'Show top 4 categories'
+                                                    : `Show all ${report.trimmableCategories.length} categories`}
+                                            </button>
+                                        )}
                                     </div>
 
                                     <div className="p-4 rounded-2xl bg-gradient-to-r from-teal-500/15 to-blue-500/15 border border-teal-500/25 flex items-center justify-between gap-3">
@@ -342,17 +431,27 @@ const Insights = () => {
                 payload={{
                     monthKey,
                     healthScore: report.healthScore,
-                    totalSpent:
-                        report.totalSpent ??
-                        Object.values(report.buckets || {}).reduce((s, b) => s + Number(b?.actual || 0), 0),
-                    categories: (report.trimmableCategories || []).map((c) => ({
-                        name: categoryMap?.get(c.categoryId)?.label || c.categoryName || c.label || c.categoryId,
-                        actual: c.actual,
+                    totalSpent: report.actualSpending ?? 0,
+                    categories: (
+                        report.allCategories ||
+                        report.categoryBreakdown ||
+                        report.trimmableCategories ||
+                        []
+                    ).map((c) => ({
+                        name: categoryMap?.get(c.categoryId)?.label || c.categoryName || c.label || c.name || c.categoryId,
+                        actual: c.actual ?? c.value ?? 0,
+                        group: c.group || categoryMap?.get(c.categoryId)?.group || '',
                     })),
                 }}
-                excelRows={(report.trimmableCategories || []).map((c) => ({
-                    Category: categoryMap?.get(c.categoryId)?.label || c.categoryName || c.label || c.categoryId,
-                    Actual: c.actual,
+                excelRows={(
+                    report.allCategories ||
+                    report.categoryBreakdown ||
+                    report.trimmableCategories ||
+                    []
+                ).map((c) => ({
+                    Category: categoryMap?.get(c.categoryId)?.label || c.categoryName || c.label || c.name || c.categoryId,
+                    Group: c.group || categoryMap?.get(c.categoryId)?.group || '',
+                    Actual: c.actual ?? c.value ?? 0,
                 }))}
                 excelSheetName="Monthly Report"
             />

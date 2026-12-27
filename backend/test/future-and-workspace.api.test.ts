@@ -93,10 +93,12 @@ describe('Future Plan, Bulk Import & Live/Demo Workspace Isolation', () => {
         expect(forecastRes.body.data.summary.totalPlanned).toBe(15000);
         expect(forecastRes.body.data.summary.monthlyRecurringTotal).toBe(25000);
 
-        // Copy future month items to Budget (and verify deduplication)
+        // Copy future month items to Budget (and verify deduplication & default savingsTarget)
         const copy1 = await request(app).post('/api/v1/future/copy-to-budget').send({ monthKey: '2027-01' });
         expect(copy1.status).toBe(200);
         expect(copy1.body.data.addedCount).toBe(1);
+        const copiedPlan = await request(app).get('/api/v1/plans/2027-01');
+        expect(copiedPlan.body.data.savingsTarget).toBe(20000);
 
         const copy2 = await request(app).post('/api/v1/future/copy-to-budget').send({ monthKey: '2027-01' });
         expect(copy2.body.data.addedCount).toBe(0);

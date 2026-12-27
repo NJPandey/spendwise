@@ -65,6 +65,10 @@ const Splitwise = () => {
     const [showShareModal, setShowShareModal] = useState(false);
     const [shareScope, setShareScope] = useState('group');
     const [showAddMember, setShowAddMember] = useState(false);
+    const [confirmDeleteGroupId, setConfirmDeleteGroupId] = useState(null);
+    const [confirmDeleteExpId, setConfirmDeleteExpId] = useState(null);
+    const [disputeTarget, setDisputeTarget] = useState(null);
+    const [disputeNote, setDisputeNote] = useState('');
 
     // Forms
     const [newGroup, setNewGroup] = useState({
@@ -190,9 +194,9 @@ const Splitwise = () => {
     };
 
     const handleDeleteGroup = async (id) => {
-        if (!window.confirm('Delete this split group and all its expenses?')) return;
         try {
             await api.splits.deleteGroup(id);
+            setConfirmDeleteGroupId(null);
             notify('Split group deleted', 'success');
             await loadGroups();
         } catch (err) {
@@ -240,12 +244,29 @@ const Splitwise = () => {
             notify('Please enter a title and an amount greater than 0', 'error');
             return;
         }
-        const allocations = activeGroup.members
-            .filter((m) => newExp.allocations[m.id]?.included !== false)
-            .map((m) => ({
-                memberId: m.id,
-                value: newExp.splitMethod === 'equal' ? undefined : Number(newExp.allocations[m.id]?.value || 0),
-            }));
+        const includedMembers = activeGroup.members.filter((m) => newExp.allocations[m.id]?.included !== false);
+        if (includedMembers.length === 0) {
+            notify('Select at least one member to split with', 'error');
+            return;
+        }
+        const allocations = includedMembers.map((m) => ({
+            memberId: m.id,
+            value: newExp.splitMethod === 'equal' ? undefined : Number(newExp.allocations[m.id]?.value || 0),
+        }));
+        if (newExp.splitMethod === 'exact') {
+            const sum = allocations.reduce((s, a) => s + (a.value || 0), 0);
+            if (Math.abs(sum - amt) > 0.05) {
+                notify(`Exact split total (${sum.toFixed(2)}) must equal ${amt.toFixed(2)}`, 'error');
+                return;
+            }
+        }
+        if (newExp.splitMethod === 'percent') {
+            const sum = allocations.reduce((s, a) => s + (a.value || 0), 0);
+            if (Math.abs(sum - 100) > 0.05) {
+                notify(`Percent split total (${sum.toFixed(1)}%) must equal 100%`, 'error');
+                return;
+            }
+        }
         try {
             await api.splits.addExpense(activeGroup.id, {
                 title: newExp.title.trim(),
@@ -264,13 +285,11 @@ const Splitwise = () => {
         }
     };
 
-    const handleVerify = async (expId, shareId, status) => {
-        let note = '';
-        if (status === 'disputed') {
-            note = window.prompt('Reason for flagging this share (optional):') || '';
-        }
+    const handleVerify = async (expId, shareId, status, note = '') => {
         try {
             await api.splits.verifyShare(expId, shareId, { status, note });
+            setDisputeTarget(null);
+            setDisputeNote('');
             await loadGroups();
             notify(status === 'verified' ? 'Share verified & broadcast' : 'Dispute raised & notified', status === 'verified' ? 'success' : 'info');
         } catch (err) {
@@ -282,6 +301,7 @@ const Splitwise = () => {
         if (!activeGroup) return;
         try {
             await api.splits.deleteExpense(activeGroup.id, expId);
+            setConfirmDeleteExpId(null);
             await loadGroups();
             notify('Expense removed', 'success');
         } catch (err) {
@@ -587,14 +607,34 @@ const Splitwise = () => {
                                         >
                                             <Share2 className="w-3.5 h-3.5" /> Share
                                         </Button>
-                                        <button
-                                            type="button"
-                                            onClick={() => handleDeleteGroup(activeGroup.id)}
-                                            className="h-8 w-8 rounded-full border border-line hover:bg-rose-500/15 text-t3 hover:text-rose-500 flex items-center justify-center cursor-pointer"
-                                            title="Delete group"
-                                        >
-                                            <Trash2 className="w-3.5 h-3.5" />
-                                        </button>
+                                        {confirmDeleteGroupId === activeGroup.id ? (
+                                            <div className="inline-flex items-center gap-1.5">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleDeleteGroup(activeGroup.id)}
+                                                    className="h-8 px-3 rounded-full bg-rose-500 text-white text-xs font-semibold cursor-pointer"
+                                                >
+                                                    Confirm Delete
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setConfirmDeleteGroupId(null)}
+                                                    className="h-8 px-2.5 rounded-full border border-line bg-field text-t2 text-xs font-medium cursor-pointer"
+                                                >
+                                                    Cancel
+                                                </button>
+                                            </div>
+                                        ) : (
+                                            <button
+                                                type="button"
+                                                onClick={() => setConfirmDeleteGroupId(activeGroup.id)}
+                                                aria-label={`Delete group ${activeGroup.name}`}
+                                                className="h-8 w-8 rounded-full border border-line hover:bg-rose-500/15 text-t3 hover:text-rose-500 flex items-center justify-center cursor-pointer"
+                                                title="Delete group"
+                                            >
+                                                <Trash2 className="w-3.5 h-3.5" />
+                                            </button>
+                                        )}
                                     </div>
                                 </div>
 
@@ -648,14 +688,34 @@ const Splitwise = () => {
                                                     </div>
                                                     <div className="flex items-center gap-2 shrink-0">
                                                         <span className="text-sm font-bold text-t1 tabular-nums">{fmtMoney(exp.amount, activeGroup.currency)}</span>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => handleDeleteExpense(exp.id)}
-                                                            className="h-7 w-7 rounded-lg hover:bg-rose-500/15 text-t3 hover:text-rose-500 flex items-center justify-center cursor-pointer"
-                                                            title="Delete expense"
-                                                        >
-                                                            <Trash2 className="w-3.5 h-3.5" />
-                                                        </button>
+                                                        {confirmDeleteExpId === exp.id ? (
+                                                            <span className="inline-flex items-center gap-1">
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => handleDeleteExpense(exp.id)}
+                                                                    className="px-2 py-0.5 rounded-lg bg-rose-500 text-white text-[11px] font-semibold cursor-pointer"
+                                                                >
+                                                                    Delete
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => setConfirmDeleteExpId(null)}
+                                                                    className="px-2 py-0.5 rounded-lg bg-hover text-t2 text-[11px] cursor-pointer"
+                                                                >
+                                                                    Cancel
+                                                                </button>
+                                                            </span>
+                                                        ) : (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => setConfirmDeleteExpId(exp.id)}
+                                                                aria-label={`Delete expense ${exp.title}`}
+                                                                className="h-7 w-7 rounded-lg hover:bg-rose-500/15 text-t3 hover:text-rose-500 flex items-center justify-center cursor-pointer"
+                                                                title="Delete expense"
+                                                            >
+                                                                <Trash2 className="w-3.5 h-3.5" />
+                                                            </button>
+                                                        )}
                                                     </div>
                                                 </div>
 
@@ -679,7 +739,10 @@ const Splitwise = () => {
                                                                     </button>
                                                                     <button
                                                                         type="button"
-                                                                        onClick={() => handleVerify(exp.id, sh.id, 'disputed')}
+                                                                        onClick={() => {
+                                                                            setDisputeTarget({ expId: exp.id, shareId: sh.id, memberName: sh.memberName });
+                                                                            setDisputeNote('');
+                                                                        }}
                                                                         className="text-rose-500 hover:underline cursor-pointer"
                                                                     >
                                                                         Flag
@@ -836,6 +899,23 @@ const Splitwise = () => {
                                 ))}
                             </select>
                         </div>
+                        <div className="grid grid-cols-2 gap-2">
+                            <input
+                                type="date"
+                                aria-label="Expense date"
+                                value={newExp.date}
+                                onChange={(e) => setNewExp({ ...newExp, date: e.target.value })}
+                                className="px-3 py-2 rounded-xl bg-field border border-line text-sm text-t1"
+                            />
+                            <input
+                                type="text"
+                                aria-label="Expense notes"
+                                placeholder="Notes (optional)"
+                                value={newExp.notes}
+                                onChange={(e) => setNewExp({ ...newExp, notes: e.target.value })}
+                                className="px-3 py-2 rounded-xl bg-field border border-line text-sm text-t1"
+                            />
+                        </div>
                         <div className="grid grid-cols-4 gap-1.5">
                             {SPLIT_METHODS.map((sm) => (
                                 <button
@@ -888,6 +968,21 @@ const Splitwise = () => {
                                 );
                             })}
                         </div>
+                        {(newExp.splitMethod === 'exact' || newExp.splitMethod === 'percent') && (() => {
+                            const amt = Number(newExp.amount) || 0;
+                            const included = activeGroup.members.filter((m) => newExp.allocations[m.id]?.included !== false);
+                            const sum = included.reduce((s, m) => s + Number(newExp.allocations[m.id]?.value || 0), 0);
+                            const target = newExp.splitMethod === 'percent' ? 100 : amt;
+                            const diff = target - sum;
+                            const valid = Math.abs(diff) <= 0.05 && target > 0;
+                            return (
+                                <div className={cn('px-3 py-2 rounded-xl border text-[11px] font-medium tabular-nums', valid ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-500' : 'bg-amber-500/10 border-amber-500/30 text-amber-500')}>
+                                    {newExp.splitMethod === 'percent'
+                                        ? `Allocated: ${sum.toFixed(1)}% / 100%${valid ? ' ✓' : diff > 0 ? ` (${diff.toFixed(1)}% remaining)` : ` (${Math.abs(diff).toFixed(1)}% over)`}`
+                                        : `Allocated: ${sum.toFixed(2)} / ${amt.toFixed(2)}${valid ? ' ✓' : diff > 0 ? ` (${diff.toFixed(2)} remaining)` : ` (${Math.abs(diff).toFixed(2)} over)`}`}
+                                </div>
+                            );
+                        })()}
                         <Button pill type="submit" size="md" className="w-full justify-center">Save & Broadcast</Button>
                     </form>
                 </div>
@@ -936,6 +1031,41 @@ const Splitwise = () => {
                             <option value="card">Card</option>
                         </select>
                         <Button pill type="submit" size="md" className="w-full justify-center">Record Payment</Button>
+                    </form>
+                </div>
+            )}
+
+            {/* Inline Dispute Flag Modal */}
+            {disputeTarget && (
+                <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+                    <form
+                        onSubmit={(e) => {
+                            e.preventDefault();
+                            handleVerify(disputeTarget.expId, disputeTarget.shareId, 'disputed', disputeNote.trim());
+                        }}
+                        role="dialog"
+                        aria-modal="true"
+                        aria-label="Flag share"
+                        className="w-full max-w-sm rounded-3xl liquid-panel border border-line p-6 space-y-4"
+                    >
+                        <div className="flex items-center justify-between">
+                            <h3 className="text-base font-bold text-t1">Flag {disputeTarget.memberName}’s share</h3>
+                            <button type="button" onClick={() => setDisputeTarget(null)} aria-label="Close" className="text-t3 hover:text-t1 cursor-pointer">
+                                <X className="w-4 h-4" />
+                            </button>
+                        </div>
+                        <textarea
+                            rows={3}
+                            placeholder="Reason for flagging this share (optional)..."
+                            value={disputeNote}
+                            onChange={(e) => setDisputeNote(e.target.value)}
+                            className="w-full px-3.5 py-2.5 rounded-xl bg-field border border-line text-sm text-t1 resize-none"
+                            autoFocus
+                        />
+                        <div className="flex items-center justify-end gap-2">
+                            <Button pill type="button" variant="outline" size="sm" onClick={() => setDisputeTarget(null)}>Cancel</Button>
+                            <Button pill type="submit" variant="danger" size="sm">Flag Share</Button>
+                        </div>
                     </form>
                 </div>
             )}

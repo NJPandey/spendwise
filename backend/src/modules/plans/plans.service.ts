@@ -182,7 +182,9 @@ export class PlansService {
         }
 
         const allCats = this.categories.listFlat();
-        const needsCats = allCats.filter((c) => c.group === 'essentials' && c.defaultShare > 0);
+        const needsCats = allCats.filter(
+            (c) => (c.group === 'essentials' || c.group === 'financial') && c.defaultShare > 0,
+        );
         const wantsCats = allCats.filter((c) => c.group === 'lifestyle' && c.defaultShare > 0);
         const savingsCats = allCats.filter((c) => c.group === 'savings' && c.defaultShare > 0);
 
@@ -236,12 +238,32 @@ export class PlansService {
                 this.repo.setBudgets(monthKey, obj);
             }
 
-            // Copy recurring planned items while avoiding duplicates
+            // Copy recurring planned items while avoiding duplicates (by templateId or manual key)
+            const existingTargetItems = this.repo.getPlannedItems(monthKey);
+            const existingTemplateIds = new Set<string>();
+            const existingManualKeys = new Set<string>();
+            for (const existing of existingTargetItems) {
+                if (existing.recurringTemplateId) {
+                    existingTemplateIds.add(existing.recurringTemplateId);
+                } else {
+                    existingManualKeys.add(
+                        `${existing.title.trim().toLowerCase()}|${existing.dueDate ?? ''}|${roundMoney(existing.amount).toFixed(2)}`,
+                    );
+                }
+            }
+
             for (const item of prevItems.filter((i) => i.isRecurring)) {
                 const day = item.dueDate ? Number(item.dueDate.slice(8, 10)) : 1;
                 const dueDate = clampDayToMonth(monthKey, day || 1);
                 const templateId = item.recurringTemplateId;
-                if (templateId && this.repo.hasTemplateInMonth(monthKey, templateId)) continue;
+                if (templateId) {
+                    if (existingTemplateIds.has(templateId)) continue;
+                    existingTemplateIds.add(templateId);
+                } else {
+                    const manualKey = `${item.title.trim().toLowerCase()}|${dueDate}|${roundMoney(item.amount).toFixed(2)}`;
+                    if (existingManualKeys.has(manualKey)) continue;
+                    existingManualKeys.add(manualKey);
+                }
 
                 this.repo.insertPlannedItem({
                     id: crypto.randomUUID(),

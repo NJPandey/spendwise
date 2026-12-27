@@ -1,8 +1,17 @@
 import { Router, type Request } from 'express';
 import { z } from 'zod';
 import { isValidDateKey } from '../../shared/date.js';
+import { NotFoundError } from '../../shared/errors.js';
 import { asyncHandler, sendOk, validate } from '../../shared/http.js';
 import { GUEST_ACTOR, type ActorContext, type CollabService } from './collab.service.js';
+
+const optionalEmailSchema = z
+    .string()
+    .trim()
+    .max(120)
+    .refine((val) => val === '' || z.string().email().safeParse(val).success, 'Invalid email address')
+    .optional()
+    .default('');
 
 const createGroupSchema = z.object({
     name: z.string().trim().min(1).max(80),
@@ -14,7 +23,7 @@ const createGroupSchema = z.object({
     members: z.array(
         z.object({
             name: z.string().trim().min(1).max(60),
-            email: z.string().trim().max(120).optional().default(''),
+            email: optionalEmailSchema,
             phone: z.string().trim().max(30).optional().default(''),
         }),
     ).default([]),
@@ -22,7 +31,7 @@ const createGroupSchema = z.object({
 
 const addMemberSchema = z.object({
     name: z.string().trim().min(1).max(60),
-    email: z.string().trim().max(120).optional().default(''),
+    email: optionalEmailSchema,
     phone: z.string().trim().max(30).optional().default(''),
 });
 
@@ -74,7 +83,7 @@ const createEventSchema = z.object({
     collaborators: z.array(
         z.object({
             name: z.string().trim().min(1).max(60),
-            email: z.string().trim().max(120).optional().default(''),
+            email: optionalEmailSchema,
         }),
     ).optional().default([]),
 });
@@ -98,7 +107,7 @@ const budgetItemSchema = z.object({
     dueDate: z.string().nullable().optional(),
     vendorName: z.string().trim().max(80).optional().default(''),
     vendorPhone: z.string().trim().max(30).optional().default(''),
-    vendorEmail: z.string().trim().max(120).optional().default(''),
+    vendorEmail: optionalEmailSchema,
     vendorAddress: z.string().trim().max(200).optional().default(''),
     lineItems: z.array(lineItemSchema).optional().default([]),
     status: z.enum(['planned', 'booked', 'deposit_paid', 'paid']).optional().default('planned'),
@@ -108,7 +117,7 @@ const budgetItemSchema = z.object({
 
 const guestSchema = z.object({
     name: z.string().trim().min(1).max(60),
-    email: z.string().trim().max(120).optional().default(''),
+    email: optionalEmailSchema,
     phone: z.string().trim().max(30).optional().default(''),
     groupTag: z.string().trim().max(40).optional().default('Family'),
     plusOnes: z.coerce.number().int().min(0).max(20).optional().default(0),
@@ -165,8 +174,8 @@ export function createCollabRouter(
     }));
 
     router.get('/splits/groups/:id', asyncHandler(async (req, res) => {
-        const { service } = getActor(req);
-        sendOk(res, service.getGroup(String(req.params.id)));
+        const { service, actor } = getActor(req);
+        sendOk(res, service.getGroup(actor, String(req.params.id)));
     }));
 
     router.post('/splits/groups', validate(createGroupSchema, 'body'), asyncHandler(async (req, res) => {
@@ -175,8 +184,8 @@ export function createCollabRouter(
     }));
 
     router.delete('/splits/groups/:id', asyncHandler(async (req, res) => {
-        const { service } = getActor(req);
-        sendOk(res, service.deleteGroup(String(req.params.id)));
+        const { service, actor } = getActor(req);
+        sendOk(res, service.deleteGroup(actor, String(req.params.id)));
     }));
 
     router.post('/splits/groups/:id/members', validate(addMemberSchema, 'body'), asyncHandler(async (req, res) => {
@@ -190,8 +199,8 @@ export function createCollabRouter(
     }));
 
     router.delete('/splits/groups/:id/expenses/:expId', asyncHandler(async (req, res) => {
-        const { service } = getActor(req);
-        sendOk(res, service.deleteExpense(String(req.params.id), String(req.params.expId)));
+        const { service, actor } = getActor(req);
+        sendOk(res, service.deleteExpense(actor, String(req.params.id), String(req.params.expId)));
     }));
 
     router.post('/splits/expenses/:expId/shares/:shareId/verify', validate(verifyShareSchema, 'body'), asyncHandler(async (req, res) => {
@@ -205,8 +214,8 @@ export function createCollabRouter(
     }));
 
     router.post('/splits/settle-preview', validate(multiSettleSchema, 'body'), asyncHandler(async (req, res) => {
-        const { service } = getActor(req);
-        sendOk(res, service.computeBalancesForGroups(req.body.groupIds, req.body.expenseIds));
+        const { service, actor } = getActor(req);
+        sendOk(res, service.computeBalancesForGroups(actor, req.body.groupIds, req.body.expenseIds));
     }));
 
     // ---- Events ----
@@ -221,8 +230,8 @@ export function createCollabRouter(
     }));
 
     router.get('/events/:id', asyncHandler(async (req, res) => {
-        const { service } = getActor(req);
-        sendOk(res, service.getEvent(String(req.params.id)));
+        const { service, actor } = getActor(req);
+        sendOk(res, service.getEvent(actor, String(req.params.id)));
     }));
 
     router.post('/events', validate(createEventSchema, 'body'), asyncHandler(async (req, res) => {
@@ -231,58 +240,58 @@ export function createCollabRouter(
     }));
 
     router.patch('/events/:id', validate(eventPatchSchema, 'body'), asyncHandler(async (req, res) => {
-        const { service } = getActor(req);
-        sendOk(res, service.updateEvent(String(req.params.id), req.body));
+        const { service, actor } = getActor(req);
+        sendOk(res, service.updateEvent(actor, String(req.params.id), req.body));
     }));
 
     router.delete('/events/:id', asyncHandler(async (req, res) => {
-        const { service } = getActor(req);
-        sendOk(res, service.deleteEvent(String(req.params.id)));
+        const { service, actor } = getActor(req);
+        sendOk(res, service.deleteEvent(actor, String(req.params.id)));
     }));
 
     router.post('/events/:id/budget', validate(budgetItemSchema, 'body'), asyncHandler(async (req, res) => {
-        const { service } = getActor(req);
-        sendOk(res, service.addBudgetItem(String(req.params.id), req.body), 201);
+        const { service, actor } = getActor(req);
+        sendOk(res, service.addBudgetItem(actor, String(req.params.id), req.body), 201);
     }));
 
     router.patch('/events/:id/budget/:itemId', validate(budgetItemPatchSchema, 'body'), asyncHandler(async (req, res) => {
-        const { service } = getActor(req);
-        sendOk(res, service.updateBudgetItem(String(req.params.id), String(req.params.itemId), req.body));
+        const { service, actor } = getActor(req);
+        sendOk(res, service.updateBudgetItem(actor, String(req.params.id), String(req.params.itemId), req.body));
     }));
 
     router.delete('/events/:id/budget/:itemId', asyncHandler(async (req, res) => {
-        const { service } = getActor(req);
-        sendOk(res, service.deleteBudgetItem(String(req.params.id), String(req.params.itemId)));
+        const { service, actor } = getActor(req);
+        sendOk(res, service.deleteBudgetItem(actor, String(req.params.id), String(req.params.itemId)));
     }));
 
     router.post('/events/:id/guests', validate(guestSchema, 'body'), asyncHandler(async (req, res) => {
-        const { service } = getActor(req);
-        sendOk(res, service.addGuest(String(req.params.id), req.body), 201);
+        const { service, actor } = getActor(req);
+        sendOk(res, service.addGuest(actor, String(req.params.id), req.body), 201);
     }));
 
     router.patch('/events/:id/guests/:guestId', validate(guestPatchSchema, 'body'), asyncHandler(async (req, res) => {
-        const { service } = getActor(req);
-        sendOk(res, service.updateGuestRsvp(String(req.params.id), String(req.params.guestId), req.body.rsvpStatus));
+        const { service, actor } = getActor(req);
+        sendOk(res, service.updateGuestRsvp(actor, String(req.params.id), String(req.params.guestId), req.body.rsvpStatus));
     }));
 
     router.delete('/events/:id/guests/:guestId', asyncHandler(async (req, res) => {
-        const { service } = getActor(req);
-        sendOk(res, service.deleteGuest(String(req.params.id), String(req.params.guestId)));
+        const { service, actor } = getActor(req);
+        sendOk(res, service.deleteGuest(actor, String(req.params.id), String(req.params.guestId)));
     }));
 
     router.post('/events/:id/tasks', validate(taskSchema, 'body'), asyncHandler(async (req, res) => {
-        const { service } = getActor(req);
-        sendOk(res, service.addTask(String(req.params.id), req.body), 201);
+        const { service, actor } = getActor(req);
+        sendOk(res, service.addTask(actor, String(req.params.id), req.body), 201);
     }));
 
     router.patch('/events/:id/tasks/:taskId', validate(taskPatchSchema, 'body'), asyncHandler(async (req, res) => {
-        const { service } = getActor(req);
-        sendOk(res, service.toggleTask(String(req.params.id), String(req.params.taskId), req.body.completed));
+        const { service, actor } = getActor(req);
+        sendOk(res, service.toggleTask(actor, String(req.params.id), String(req.params.taskId), req.body.completed));
     }));
 
     router.delete('/events/:id/tasks/:taskId', asyncHandler(async (req, res) => {
-        const { service } = getActor(req);
-        sendOk(res, service.deleteTask(String(req.params.id), String(req.params.taskId)));
+        const { service, actor } = getActor(req);
+        sendOk(res, service.deleteTask(actor, String(req.params.id), String(req.params.taskId)));
     }));
 
     router.post('/events/:id/sync-splitwise', asyncHandler(async (req, res) => {
@@ -325,6 +334,9 @@ export function createCollabRouter(
     router.get('/reports/public/:token', asyncHandler(async (req, res) => {
         const token = String(req.params.token);
         const candidates = getPublicServices ? getPublicServices() : [getActor(req).service];
+        if (candidates.length === 0) {
+            throw new NotFoundError('This shared report link is invalid or has been revoked.');
+        }
         let lastErr: unknown;
         for (const svc of candidates) {
             try {
@@ -334,7 +346,7 @@ export function createCollabRouter(
                 lastErr = err;
             }
         }
-        throw lastErr;
+        throw lastErr ?? new NotFoundError('This shared report link is invalid or has been revoked.');
     }));
 
     return router;

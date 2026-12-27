@@ -18,10 +18,10 @@ jobs:
         with:
           node-version: '23'
           cache: npm
-      - run: npm ci
+      - run: npm ci --prefer-offline --no-audit
       - run: npm run build
       - name: Package release archive
-        run: tar -czf spendwise-${{ github.ref_name }}.tar.gz dist dist-server package.json package-lock.json README.md CHANGELOG.md
+        run: tar -czf spendwise-${{ github.ref_name }}.tar.gz frontend/dist backend/dist package.json package-lock.json README.md CHANGELOG.md
       - name: Publish Release
         uses: softprops/action-gh-release@v2
         with:

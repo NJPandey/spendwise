@@ -28,7 +28,7 @@ export class BackupService {
         const expenses = this.expensesRepo.countAll();
         const categories = this.categoriesRepo.findAll();
         const customCategories = categories.filter((c) => !c.isSystem).length;
-        const plansRaw = this.plansRepo.findAllPlansRaw();
+        const planCounts = this.plansRepo.countStats();
         const recurring = this.recurringRepo.findAll().length;
         const futureExpenses = this.futureRepo ? this.futureRepo.countAll() : 0;
 
@@ -36,8 +36,8 @@ export class BackupService {
             expenses,
             totalCategories: categories.length,
             customCategories,
-            monthlyPlans: plansRaw.headers.length,
-            plannedItems: plansRaw.items.length,
+            monthlyPlans: planCounts.monthlyPlans,
+            plannedItems: planCounts.plannedItems,
             recurringItems: recurring,
             futureExpenses,
         };

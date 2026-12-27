@@ -1,9 +1,8 @@
-import readXlsxFile from 'read-excel-file/browser';
-import writeXlsxFile from 'write-excel-file/browser';
 import { getTodayKey } from './format';
 import { normalizeCategoryId } from './constants';
 
 const IMPORT_PRESET_KEY = 'spendwise_excel_import_preset_v1';
+export const MAX_IMPORT_FILE_BYTES = 10 * 1024 * 1024; // 10 MB
 
 export const DEFAULT_CATEGORY_KEYWORDS = [
     { category: 'dining', keywords: ['swiggy', 'zomato', 'restaurant', 'cafe', 'coffee', 'starbucks', 'bistro', 'pizza', 'burger', 'kfc', 'mcdonald', 'dominos', 'dining', 'brunch', 'lunch', 'dinner', 'breakfast', 'bakery', 'bar', 'pub', 'uber eats'] },
@@ -126,6 +125,9 @@ export function parseDelimitedText(text, delimiter = ',') {
  * [{ sheet: string, data: Array<Array<any>> }]
  */
 export async function readSpreadsheetFile(file) {
+    if (file.size > MAX_IMPORT_FILE_BYTES) {
+        throw new Error('File is too large. Maximum supported size is 10 MB.');
+    }
     const name = (file.name || '').toLowerCase();
     if (name.endsWith('.csv') || name.endsWith('.tsv') || name.endsWith('.txt')) {
         const text = await file.text();
@@ -134,6 +136,7 @@ export async function readSpreadsheetFile(file) {
         return [{ sheet: file.name, data }];
     }
     if (name.endsWith('.xlsx')) {
+        const { default: readXlsxFile } = await import('read-excel-file/browser');
         const sheets = await readXlsxFile(file);
         return sheets.map((s) => ({ sheet: s.sheet || 'Sheet1', data: s.data || [] }));
     }
@@ -271,13 +274,14 @@ export function parseSmartDate(raw, formatHint = 'auto') {
     return null;
 }
 
-export function parseSmartAmount(raw) {
-    if (raw === null || raw === undefined || raw === '') return NaN;
-    if (typeof raw === 'number') return Number.isFinite(raw) ? raw : NaN;
+export function parseSmartAmountDetails(raw) {
+    if (raw === null || raw === undefined || raw === '') return { value: NaN, isCredit: false };
+    if (typeof raw === 'number') return { value: Number.isFinite(raw) ? raw : NaN, isCredit: false };
     let str = String(raw).trim();
-    if (!str) return NaN;
+    if (!str) return { value: NaN, isCredit: false };
 
     let negative = false;
+    let isCredit = false;
     if (str.startsWith('(') && str.endsWith(')')) {
         negative = true;
         str = str.slice(1, -1);
@@ -287,12 +291,17 @@ export function parseSmartAmount(raw) {
     }
     if (/\bcr\b/i.test(str)) {
         negative = false;
+        isCredit = true;
         str = str.replace(/\bcr\b/gi, '');
     }
     str = str.replace(/[₹$€£,\s]|INR|USD|EUR|GBP/gi, '');
     const num = Number(str);
-    if (!Number.isFinite(num)) return NaN;
-    return negative ? -Math.abs(num) : num;
+    if (!Number.isFinite(num)) return { value: NaN, isCredit: false };
+    return { value: negative ? -Math.abs(num) : num, isCredit };
+}
+
+export function parseSmartAmount(raw) {
+    return parseSmartAmountDetails(raw).value;
 }
 
 export function detectPaymentMode(rawMode, title = '', fallback = 'upi') {
@@ -386,14 +395,19 @@ export function transformRowsForImport({
                 amount = Math.abs(credit);
             }
         } else if (mapping.amount >= 0) {
-            const val = parseSmartAmount(row[mapping.amount]);
+            const { value: val, isCredit: markedCredit } = parseSmartAmountDetails(row[mapping.amount]);
             if (Number.isFinite(val)) {
-                const signed = options.invertSigns ? -val : val;
-                if (signed < 0) {
-                    amount = Math.abs(signed);
-                } else if (signed > 0) {
-                    // For single-column positive expenses (most CSV/Excel trackers), treat positive as expense
-                    amount = signed;
+                if (markedCredit) {
+                    isCredit = true;
+                    amount = Math.abs(val);
+                } else {
+                    const signed = options.invertSigns ? -val : val;
+                    if (signed < 0) {
+                        amount = Math.abs(signed);
+                    } else if (signed > 0) {
+                        // For single-column positive expenses (most CSV/Excel trackers), treat positive as expense
+                        amount = signed;
+                    }
                 }
             }
         }
@@ -620,6 +634,7 @@ export async function exportExpensesToXlsx({ expenses = [], filename = null, inc
     }
 
     const outName = filename || `spendwise_expenses_${getTodayKey()}.xlsx`;
+    const { default: writeXlsxFile } = await import('write-excel-file/browser');
     await writeXlsxFile(sheets).toFile(outName);
     return { filename: outName, count: expenses.length, totalAmount };
 }
@@ -643,6 +658,7 @@ export async function exportRowsToExcel({ rows = [], filename = 'report.xlsx', s
             }),
         ),
     ];
+    const { default: writeXlsxFile } = await import('write-excel-file/browser');
     await writeXlsxFile([
         {
             sheet: sheetName.slice(0, 31),

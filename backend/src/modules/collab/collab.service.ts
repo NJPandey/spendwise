@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type { AppDatabase } from '../../db/connection.js';
-import { NotFoundError, ValidationError } from '../../shared/errors.js';
+import { AppError, NotFoundError, ValidationError } from '../../shared/errors.js';
 import { getTodayKey } from '../../shared/date.js';
 import { roundMoney } from '../../shared/types.js';
 import {
@@ -12,6 +12,7 @@ import {
 } from './collab.math.js';
 import { initCollabSchema } from './collab.schema.js';
 import { EVENT_TEMPLATES, EVENT_TEMPLATE_MAP } from './collab.templates.js';
+import { FirestoreNotifier } from '../notifications/firestore.notifier.js';
 
 export interface ActorContext {
     email: string;
@@ -28,6 +29,112 @@ export const GUEST_ACTOR: ActorContext = {
 const normEmail = (e?: string | null) => String(e ?? '').trim().toLowerCase();
 const personKeyOf = (name: string, email: string) =>
     email ? `email:${normEmail(email)}` : `name:${name.trim().toLowerCase()}`;
+const forbidden = (message: string) => new AppError(message, 403, 'FORBIDDEN');
+const placeholders = (count: number) => Array.from({ length: count }, () => '?').join(', ');
+
+function groupRowsBy<T extends Record<string, unknown>>(rows: T[], key: string): Map<string, T[]> {
+    const map = new Map<string, T[]>();
+    for (const row of rows) {
+        const k = String(row[key]);
+        let list = map.get(k);
+        if (!list) {
+            list = [];
+            map.set(k, list);
+        }
+        list.push(row);
+    }
+    return map;
+}
+
+function computeBalancesInMemory(
+    members: Array<Record<string, unknown>>,
+    expenses: Array<Record<string, unknown>>,
+    sharesByExpense: Map<string, Array<Record<string, unknown>>>,
+    settlements: Array<Record<string, unknown>>,
+    selectedExpSet: Set<string> | null = null,
+) {
+    const ledger = new Map<string, NetBalanceEntry>();
+    const ensurePerson = (name: string, email: string): NetBalanceEntry => {
+        const key = personKeyOf(name, email);
+        let entry = ledger.get(key);
+        if (!entry) {
+            entry = {
+                personKey: key,
+                name,
+                email: normEmail(email),
+                paid: 0,
+                owed: 0,
+                settledIn: 0,
+                settledOut: 0,
+                net: 0,
+            };
+            ledger.set(key, entry);
+        }
+        return entry;
+    };
+
+    const memberById = new Map(members.map((m) => [String(m.id), m]));
+    for (const m of members) {
+        ensurePerson(String(m.name), String(m.email ?? ''));
+    }
+
+    let totalIncluded = 0;
+    let expenseCount = 0;
+
+    for (const e of expenses) {
+        const eid = String(e.id);
+        if (selectedExpSet && !selectedExpSet.has(eid)) continue;
+        const amt = roundMoney(Number(e.amount));
+        totalIncluded += amt;
+        expenseCount++;
+
+        const payer = memberById.get(String(e.paid_by_member_id));
+        if (payer) {
+            ensurePerson(String(payer.name), String(payer.email ?? '')).paid += amt;
+        }
+
+        const shares = sharesByExpense.get(eid) ?? [];
+        for (const s of shares) {
+            const m = memberById.get(String(s.member_id));
+            if (m) {
+                ensurePerson(String(m.name), String(m.email ?? '')).owed += roundMoney(Number(s.amount));
+            }
+        }
+    }
+
+    if (!selectedExpSet) {
+        for (const st of settlements) {
+            const amt = roundMoney(Number(st.amount));
+            const fromM = memberById.get(String(st.from_member_id));
+            const toM = memberById.get(String(st.to_member_id));
+            if (fromM) ensurePerson(String(fromM.name), String(fromM.email ?? '')).settledOut += amt;
+            if (toM) ensurePerson(String(toM.name), String(toM.email ?? '')).settledIn += amt;
+        }
+    }
+
+    const balances = [...ledger.values()].map((b) => {
+        const paid = roundMoney(b.paid);
+        const owed = roundMoney(b.owed);
+        const settledOut = roundMoney(b.settledOut);
+        const settledIn = roundMoney(b.settledIn);
+        return {
+            ...b,
+            paid,
+            owed,
+            settledOut,
+            settledIn,
+            net: roundMoney(paid - owed + settledOut - settledIn),
+        };
+    });
+
+    const transfers = simplifyDebts(balances);
+    return {
+        balances: balances.sort((a, b) => b.net - a.net),
+        transfers,
+        totalIncluded: roundMoney(totalIncluded),
+        expenseCount,
+    };
+}
 
 export class CollabService {
     constructor(private readonly db: AppDatabase) {
@@ -56,18 +163,34 @@ export class CollabService {
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
         `);
         for (const recipient of unique) {
+            const notifId = crypto.randomUUID();
+            const level = params.level ?? 'info';
+            const actionLabel = params.actionLabel ?? 'View';
             stmt.run(
-                crypto.randomUUID(),
+                notifId,
                 recipient,
-                params.level ?? 'info',
+                level,
                 params.title,
                 params.message,
                 params.entityType,
                 params.entityId,
                 params.actionPath,
-                params.actionLabel ?? 'View',
+                actionLabel,
                 now,
             );
+            // Optional real-time push fan-out to Cloud Firestore (no-op unless FIREBASE_PROJECT_ID is set)
+            void new FirestoreNotifier().publish({
+                id: notifId,
+                recipientEmail: recipient,
+                level,
+                title: params.title,
+                message: params.message,
+                entityType: params.entityType,
+                entityId: params.entityId,
+                actionPath: params.actionPath,
+                actionLabel,
+                createdAt: now,
+            });
         }
     }
 
@@ -110,111 +233,188 @@ export class CollabService {
         return { ok: true };
     }
 
-    // ==================== SPLITWISE ====================
+    // ==================== ACCESS GUARDS ====================
 
-    private hydrateGroup(groupRow: Record<string, unknown>) {
-        const groupId = String(groupRow.id);
+    assertGroupAccess(actor: ActorContext, groupId: string, role?: 'organizer') {
+        const row = this.db
+            .prepare('SELECT * FROM split_groups WHERE id = ?')
+            .get(groupId) as Record<string, unknown> | undefined;
+        if (!row) throw new NotFoundError('Split group not found.');
+
         const members = this.db
             .prepare('SELECT * FROM split_members WHERE group_id = ? ORDER BY created_at ASC')
             .all(groupId) as Array<Record<string, unknown>>;
-        const memberById = new Map(members.map((m) => [String(m.id), m]));
 
-        const expenseRows = this.db
-            .prepare('SELECT * FROM split_expenses WHERE group_id = ? ORDER BY date DESC, created_at DESC')
-            .all(groupId) as Array<Record<string, unknown>>;
+        const actorEmail = normEmail(actor.email);
+        const isCreator = normEmail(String(row.created_by_email)) === actorEmail;
+        const memberRow = members.find((m) => normEmail(String(m.email ?? '')) === actorEmail);
 
-        const expenses = expenseRows.map((e) => {
-            const expId = String(e.id);
-            const shareRows = this.db
-                .prepare('SELECT * FROM split_shares WHERE expense_id = ?')
-                .all(expId) as Array<Record<string, unknown>>;
-            const shares = shareRows.map((s) => {
-                const mem = memberById.get(String(s.member_id));
+        if (!isCreator && !memberRow) {
+            throw forbidden('You do not have access to this split group.');
+        }
+
+        const isOrganizer = isCreator || memberRow?.role === 'organizer';
+        if (role === 'organizer' && !isOrganizer) {
+            throw forbidden('Only the group organizer can perform this action.');
+        }
+
+        return { row, members, isOrganizer };
+    }
+
+    assertEventAccess(actor: ActorContext, eventId: string, role?: 'organizer') {
+        const row = this.db
+            .prepare('SELECT * FROM events WHERE id = ?')
+            .get(eventId) as Record<string, unknown> | undefined;
+        if (!row) throw new NotFoundError('Event not found.');
+
+        const members = this.db
+            .prepare('SELECT * FROM event_members WHERE event_id = ? ORDER BY created_at ASC')
+            .all(eventId) as Array<Record<string, unknown>>;
+
+        const actorEmail = normEmail(actor.email);
+        const isCreator = normEmail(String(row.created_by_email)) === actorEmail;
+        const memberRow = members.find((m) => normEmail(String(m.email ?? '')) === actorEmail);
+
+        if (!isCreator && !memberRow) {
+            throw forbidden('You do not have access to this event.');
+        }
+
+        const isOrganizer = isCreator || memberRow?.role === 'organizer';
+        if (role === 'organizer' && !isOrganizer) {
+            throw forbidden('Only the event organizer can perform this action.');
+        }
+
+        return { row, members, isOrganizer };
+    }
+
+    // ==================== SPLITWISE ====================
+
+    private hydrateGroupsFromRows(groupRows: Array<Record<string, unknown>>) {
+        if (groupRows.length === 0) return [];
+
+        const groupIds = groupRows.map((g) => String(g.id));
+        const gPlaceholders = placeholders(groupIds.length);
+
+        const allMembers = this.db
+            .prepare(`SELECT * FROM split_members WHERE group_id IN (${gPlaceholders}) ORDER BY created_at ASC`)
+            .all(...groupIds) as Array<Record<string, unknown>>;
+        const allExpenses = this.db
+            .prepare(`SELECT * FROM split_expenses WHERE group_id IN (${gPlaceholders}) ORDER BY date DESC, created_at DESC`)
+            .all(...groupIds) as Array<Record<string, unknown>>;
+        const allSettlements = this.db
+            .prepare(`SELECT * FROM split_settlements WHERE group_id IN (${gPlaceholders}) ORDER BY date DESC, created_at DESC`)
+            .all(...groupIds) as Array<Record<string, unknown>>;
+
+        const expenseIds = allExpenses.map((e) => String(e.id));
+        const allShares = expenseIds.length
+            ? (this.db
+                  .prepare(`SELECT * FROM split_shares WHERE expense_id IN (${placeholders(expenseIds.length)})`)
+                  .all(...expenseIds) as Array<Record<string, unknown>>)
+            : [];
+
+        const membersByGroup = groupRowsBy(allMembers, 'group_id');
+        const expensesByGroup = groupRowsBy(allExpenses, 'group_id');
+        const settlementsByGroup = groupRowsBy(allSettlements, 'group_id');
+        const sharesByExpense = groupRowsBy(allShares, 'expense_id');
+
+        return groupRows.map((groupRow) => {
+            const groupId = String(groupRow.id);
+            const members = membersByGroup.get(groupId) ?? [];
+            const memberById = new Map(members.map((m) => [String(m.id), m]));
+            const expenseRows = expensesByGroup.get(groupId) ?? [];
+            const settlementRows = settlementsByGroup.get(groupId) ?? [];
+
+            const expenses = expenseRows.map((e) => {
+                const expId = String(e.id);
+                const shareRows = sharesByExpense.get(expId) ?? [];
+                const shares = shareRows.map((s) => {
+                    const mem = memberById.get(String(s.member_id));
+                    return {
+                        id: String(s.id),
+                        memberId: String(s.member_id),
+                        memberName: String(mem?.name ?? 'Member'),
+                        memberEmail: String(mem?.email ?? ''),
+                        amount: roundMoney(Number(s.amount)),
+                        shareValue: Number(s.share_value),
+                        verificationStatus: String(s.verification_status),
+                        verificationNote: String(s.verification_note ?? ''),
+                        verifiedAt: s.verified_at ? String(s.verified_at) : null,
+                    };
+                });
+                const payer = memberById.get(String(e.paid_by_member_id));
+                const verifiedCount = shares.filter((s) => s.verificationStatus === 'verified').length;
+                const disputedCount = shares.filter((s) => s.verificationStatus === 'disputed').length;
                 return {
-                    id: String(s.id),
-                    memberId: String(s.member_id),
-                    memberName: String(mem?.name ?? 'Member'),
-                    memberEmail: String(mem?.email ?? ''),
-                    amount: roundMoney(Number(s.amount)),
-                    shareValue: Number(s.share_value),
-                    verificationStatus: String(s.verification_status),
-                    verificationNote: String(s.verification_note ?? ''),
-                    verifiedAt: s.verified_at ? String(s.verified_at) : null,
+                    id: expId,
+                    groupId,
+                    title: String(e.title),
+                    amount: roundMoney(Number(e.amount)),
+                    category: String(e.category),
+                    paidByMemberId: String(e.paid_by_member_id),
+                    paidByName: String(payer?.name ?? 'Member'),
+                    paidByEmail: String(payer?.email ?? ''),
+                    splitMethod: String(e.split_method) as SplitMethod,
+                    date: String(e.date),
+                    notes: String(e.notes ?? ''),
+                    createdByEmail: String(e.created_by_email),
+                    createdAt: String(e.created_at),
+                    verifiedCount,
+                    disputedCount,
+                    shares,
                 };
             });
-            const payer = memberById.get(String(e.paid_by_member_id));
-            const verifiedCount = shares.filter((s) => s.verificationStatus === 'verified').length;
-            const disputedCount = shares.filter((s) => s.verificationStatus === 'disputed').length;
+
+            const settlements = settlementRows.map((st) => {
+                const fromM = memberById.get(String(st.from_member_id));
+                const toM = memberById.get(String(st.to_member_id));
+                return {
+                    id: String(st.id),
+                    groupId,
+                    fromMemberId: String(st.from_member_id),
+                    fromName: String(fromM?.name ?? 'Member'),
+                    toMemberId: String(st.to_member_id),
+                    toName: String(toM?.name ?? 'Member'),
+                    amount: roundMoney(Number(st.amount)),
+                    date: String(st.date),
+                    method: String(st.method),
+                    notes: String(st.notes ?? ''),
+                    status: String(st.status),
+                    createdAt: String(st.created_at),
+                };
+            });
+
+            const { balances, transfers } = computeBalancesInMemory(members, expenseRows, sharesByExpense, settlementRows);
+            const totalSpent = roundMoney(expenses.reduce((s, e) => s + e.amount, 0));
+
             return {
-                id: expId,
-                groupId,
-                title: String(e.title),
-                amount: roundMoney(Number(e.amount)),
-                category: String(e.category),
-                paidByMemberId: String(e.paid_by_member_id),
-                paidByName: String(payer?.name ?? 'Member'),
-                paidByEmail: String(payer?.email ?? ''),
-                splitMethod: String(e.split_method) as SplitMethod,
-                date: String(e.date),
-                notes: String(e.notes ?? ''),
-                createdByEmail: String(e.created_by_email),
-                createdAt: String(e.created_at),
-                verifiedCount,
-                disputedCount,
-                shares,
+                id: groupId,
+                name: String(groupRow.name),
+                type: String(groupRow.type),
+                currency: String(groupRow.currency),
+                description: String(groupRow.description ?? ''),
+                color: String(groupRow.color),
+                linkedEventId: groupRow.linked_event_id ? String(groupRow.linked_event_id) : null,
+                createdByEmail: String(groupRow.created_by_email),
+                createdByName: String(groupRow.created_by_name),
+                createdAt: String(groupRow.created_at),
+                totalSpent,
+                members: members.map((m) => ({
+                    id: String(m.id),
+                    name: String(m.name),
+                    email: String(m.email ?? ''),
+                    phone: String(m.phone ?? ''),
+                    role: String(m.role),
+                })),
+                expenses,
+                settlements,
+                balances,
+                transfers,
             };
         });
+    }
 
-        const settlementRows = this.db
-            .prepare('SELECT * FROM split_settlements WHERE group_id = ? ORDER BY date DESC, created_at DESC')
-            .all(groupId) as Array<Record<string, unknown>>;
-
-        const settlements = settlementRows.map((st) => {
-            const fromM = memberById.get(String(st.from_member_id));
-            const toM = memberById.get(String(st.to_member_id));
-            return {
-                id: String(st.id),
-                groupId,
-                fromMemberId: String(st.from_member_id),
-                fromName: String(fromM?.name ?? 'Member'),
-                toMemberId: String(st.to_member_id),
-                toName: String(toM?.name ?? 'Member'),
-                amount: roundMoney(Number(st.amount)),
-                date: String(st.date),
-                method: String(st.method),
-                notes: String(st.notes ?? ''),
-                status: String(st.status),
-                createdAt: String(st.created_at),
-            };
-        });
-
-        const { balances, transfers } = this.computeBalancesForGroups([groupId]);
-        const totalSpent = roundMoney(expenses.reduce((s, e) => s + e.amount, 0));
-
-        return {
-            id: groupId,
-            name: String(groupRow.name),
-            type: String(groupRow.type),
-            currency: String(groupRow.currency),
-            description: String(groupRow.description ?? ''),
-            color: String(groupRow.color),
-            linkedEventId: groupRow.linked_event_id ? String(groupRow.linked_event_id) : null,
-            createdByEmail: String(groupRow.created_by_email),
-            createdByName: String(groupRow.created_by_name),
-            createdAt: String(groupRow.created_at),
-            totalSpent,
-            members: members.map((m) => ({
-                id: String(m.id),
-                name: String(m.name),
-                email: String(m.email ?? ''),
-                phone: String(m.phone ?? ''),
-                role: String(m.role),
-            })),
-            expenses,
-            settlements,
-            balances,
-            transfers,
-        };
+    private hydrateGroup(groupRow: Record<string, unknown>) {
+        return this.hydrateGroupsFromRows([groupRow])[0]!;
     }
 
     listGroups(actor: ActorContext) {
@@ -227,14 +427,11 @@ export class CollabService {
                 ORDER BY g.updated_at DESC
             `)
             .all(email, email) as Array<Record<string, unknown>>;
-        return rows.map((r) => this.hydrateGroup(r));
+        return this.hydrateGroupsFromRows(rows);
     }
 
-    getGroup(groupId: string) {
-        const row = this.db
-            .prepare('SELECT * FROM split_groups WHERE id = ?')
-            .get(groupId) as Record<string, unknown> | undefined;
-        if (!row) throw new NotFoundError('Split group not found.');
+    getGroup(actor: ActorContext, groupId: string) {
+        const { row } = this.assertGroupAccess(actor, groupId);
         return this.hydrateGroup(row);
     }
 
@@ -285,14 +482,14 @@ export class CollabService {
                 INSERT INTO split_members (id, group_id, name, email, phone, role, created_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
             `);
-            for (const [idx, m] of allMembers.entries()) {
+            for (const m of allMembers) {
                 memStmt.run(
                     crypto.randomUUID(),
                     groupId,
                     m.name.trim(),
                     normEmail(m.email),
                     m.phone?.trim() ?? '',
-                    idx === 0 || normEmail(m.email) === ownerEmail ? 'organizer' : 'member',
+                    normEmail(m.email) === ownerEmail ? 'organizer' : 'member',
                     now,
                 );
             }
@@ -308,12 +505,12 @@ export class CollabService {
                 actionLabel: 'Open Group',
             });
 
-            return this.getGroup(groupId);
+            return this.getGroup(actor, groupId);
         });
     }
 
     addMember(actor: ActorContext, groupId: string, input: { name: string; email?: string; phone?: string }) {
-        const group = this.getGroup(groupId);
+        const { row } = this.assertGroupAccess(actor, groupId, 'organizer');
         const now = new Date().toISOString();
         const memEmail = normEmail(input.email);
         this.db
@@ -328,7 +525,7 @@ export class CollabService {
             this.broadcast({
                 recipients: [memEmail],
                 level: 'info',
-                title: `Joined "${group.name}"`,
+                title: `Joined "${String(row.name)}"`,
                 message: `${actor.name} added you to this split group.`,
                 entityType: 'split_group',
                 entityId: groupId,
@@ -336,10 +533,11 @@ export class CollabService {
                 actionLabel: 'View Splits',
             });
         }
-        return this.getGroup(groupId);
+        return this.getGroup(actor, groupId);
     }
 
-    deleteGroup(groupId: string) {
+    deleteGroup(actor: ActorContext, groupId: string) {
+        this.assertGroupAccess(actor, groupId, 'organizer');
         const res = this.db.prepare('DELETE FROM split_groups WHERE id = ?').run(groupId);
         if (Number(res.changes) === 0) throw new NotFoundError('Split group not found.');
         return { deletedId: groupId };
@@ -359,7 +557,16 @@ export class CollabService {
             allocations: ShareAllocationInput[];
         },
     ) {
-        const group = this.getGroup(groupId);
+        const group = this.getGroup(actor, groupId);
+        const memberIdSet = new Set(group.members.map((m) => m.id));
+        if (!memberIdSet.has(input.paidByMemberId)) {
+            throw new ValidationError('Payer must be a member of this group.');
+        }
+        for (const a of input.allocations) {
+            if (!memberIdSet.has(a.memberId)) {
+                throw new ValidationError('All split participants must be members of this group.');
+            }
+        }
         const shares = computeShares(input.amount, input.splitMethod, input.allocations);
         const now = new Date().toISOString();
         const expenseId = crypto.randomUUID();
@@ -422,16 +629,21 @@ export class CollabService {
                 actionLabel: 'Verify Split',
             });
 
-            return this.getGroup(groupId);
+            return this.getGroup(actor, groupId);
         });
     }
 
-    deleteExpense(groupId: string, expenseId: string) {
-        const res = this.db
-            .prepare('DELETE FROM split_expenses WHERE id = ? AND group_id = ?')
-            .run(expenseId, groupId);
-        if (Number(res.changes) === 0) throw new NotFoundError('Split expense not found.');
-        return this.getGroup(groupId);
+    deleteExpense(actor: ActorContext, groupId: string, expenseId: string) {
+        const access = this.assertGroupAccess(actor, groupId);
+        const existing = this.db
+            .prepare('SELECT id, created_by_email FROM split_expenses WHERE id = ? AND group_id = ?')
+            .get(expenseId, groupId) as Record<string, unknown> | undefined;
+        if (!existing) throw new NotFoundError('Split expense not found.');
+        if (!access.isOrganizer && normEmail(String(existing.created_by_email)) !== normEmail(actor.email)) {
+            throw forbidden('Only the group organizer or expense creator can delete this expense.');
+        }
+        this.db.prepare('DELETE FROM split_expenses WHERE id = ? AND group_id = ?').run(expenseId, groupId);
+        return this.getGroup(actor, groupId);
     }
 
     verifyShare(
@@ -446,8 +658,17 @@ export class CollabService {
         if (!share) throw new NotFoundError('Share record not found.');
         const expense = this.db
             .prepare('SELECT * FROM split_expenses WHERE id = ?')
-            .get(expenseId) as Record<string, unknown>;
+            .get(expenseId) as Record<string, unknown> | undefined;
+        if (!expense) throw new NotFoundError('Split expense not found.');
+
         const groupId = String(expense.group_id);
+        const access = this.assertGroupAccess(actor, groupId);
+        const shareMember = access.members.find((m) => String(m.id) === String(share.member_id));
+        const isShareOwner = shareMember && normEmail(String(shareMember.email ?? '')) === normEmail(actor.email);
+        if (!isShareOwner && !access.isOrganizer) {
+            throw forbidden('You can only verify or dispute your own share.');
+        }
+
         const now = new Date().toISOString();
 
         this.db
@@ -458,7 +679,7 @@ export class CollabService {
             `)
             .run(input.status, input.note?.trim() ?? '', now, shareId);
 
-        const group = this.getGroup(groupId);
+        const group = this.getGroup(actor, groupId);
         const recipients = group.members.map((m) => normEmail(m.email)).filter(Boolean);
         this.broadcast({
             recipients,
@@ -495,7 +716,7 @@ export class CollabService {
         if (input.fromMemberId === input.toMemberId) {
             throw new ValidationError('Payer and receiver must be different members.');
         }
-        const group = this.getGroup(groupId);
+        const group = this.getGroup(actor, groupId);
         const fromM = group.members.find((m) => m.id === input.fromMemberId);
         const toM = group.members.find((m) => m.id === input.toMemberId);
         if (!fromM || !toM) throw new ValidationError('Invalid settlement members.');
@@ -534,115 +755,65 @@ export class CollabService {
             actionLabel: 'View Group',
         });
 
-        return this.getGroup(groupId);
+        return this.getGroup(actor, groupId);
     }
 
     /**
      * Computes balances and minimum-cash-flow transfers across ONE group,
      * MULTIPLE selected groups, or a specific subset of expenses!
      */
-    computeBalancesForGroups(groupIds: string[], expenseIds?: string[]) {
-        if (!groupIds.length && (!expenseIds || !expenseIds.length)) {
+    computeBalancesForGroups(actor: ActorContext, groupIds: string[], expenseIds?: string[]) {
+        const uniqueGroupIds = new Set(groupIds.filter(Boolean));
+        const selectedExpSet = expenseIds && expenseIds.length > 0 ? new Set(expenseIds.filter(Boolean)) : null;
+
+        if (uniqueGroupIds.size === 0 && !selectedExpSet) {
             return { balances: [] as NetBalanceEntry[], transfers: [], totalIncluded: 0, expenseCount: 0 };
         }
 
-        const ledger = new Map<string, NetBalanceEntry>();
-        const ensurePerson = (name: string, email: string): NetBalanceEntry => {
-            const key = personKeyOf(name, email);
-            let entry = ledger.get(key);
-            if (!entry) {
-                entry = {
-                    personKey: key,
-                    name,
-                    email: normEmail(email),
-                    paid: 0,
-                    owed: 0,
-                    settledIn: 0,
-                    settledOut: 0,
-                    net: 0,
-                };
-                ledger.set(key, entry);
-            }
-            return entry;
-        };
-
-        let totalIncluded = 0;
-        let expenseCount = 0;
-        const selectedExpSet = expenseIds && expenseIds.length > 0 ? new Set(expenseIds) : null;
-
-        for (const gid of groupIds) {
-            const members = this.db
-                .prepare('SELECT * FROM split_members WHERE group_id = ?')
-                .all(gid) as Array<Record<string, unknown>>;
-            const memberById = new Map(members.map((m) => [String(m.id), m]));
-            for (const m of members) {
-                ensurePerson(String(m.name), String(m.email ?? ''));
-            }
-
-            const expenses = this.db
-                .prepare('SELECT * FROM split_expenses WHERE group_id = ?')
-                .all(gid) as Array<Record<string, unknown>>;
-
-            for (const e of expenses) {
-                const eid = String(e.id);
-                if (selectedExpSet && !selectedExpSet.has(eid)) continue;
-                const amt = roundMoney(Number(e.amount));
-                totalIncluded += amt;
-                expenseCount++;
-
-                const payer = memberById.get(String(e.paid_by_member_id));
-                if (payer) {
-                    ensurePerson(String(payer.name), String(payer.email ?? '')).paid += amt;
-                }
-
-                const shares = this.db
-                    .prepare('SELECT * FROM split_shares WHERE expense_id = ?')
-                    .all(eid) as Array<Record<string, unknown>>;
-                for (const s of shares) {
-                    const m = memberById.get(String(s.member_id));
-                    if (m) {
-                        ensurePerson(String(m.name), String(m.email ?? '')).owed += roundMoney(Number(s.amount));
-                    }
-                }
-            }
-
-            // Include settlements when computing full group(s) settlement (not partial expense subset)
-            if (!selectedExpSet) {
-                const settlements = this.db
-                    .prepare('SELECT * FROM split_settlements WHERE group_id = ?')
-                    .all(gid) as Array<Record<string, unknown>>;
-                for (const st of settlements) {
-                    const amt = roundMoney(Number(st.amount));
-                    const fromM = memberById.get(String(st.from_member_id));
-                    const toM = memberById.get(String(st.to_member_id));
-                    if (fromM) ensurePerson(String(fromM.name), String(fromM.email ?? '')).settledOut += amt;
-                    if (toM) ensurePerson(String(toM.name), String(toM.email ?? '')).settledIn += amt;
-                }
+        if (selectedExpSet) {
+            const expIds = [...selectedExpSet];
+            const expGroups = this.db
+                .prepare(`SELECT DISTINCT group_id FROM split_expenses WHERE id IN (${placeholders(expIds.length)})`)
+                .all(...expIds) as Array<{ group_id: string }>;
+            for (const row of expGroups) {
+                uniqueGroupIds.add(String(row.group_id));
             }
         }
 
-        const balances = [...ledger.values()].map((b) => {
-            const paid = roundMoney(b.paid);
-            const owed = roundMoney(b.owed);
-            const settledOut = roundMoney(b.settledOut);
-            const settledIn = roundMoney(b.settledIn);
-            return {
-                ...b,
-                paid,
-                owed,
-                settledOut,
-                settledIn,
-                net: roundMoney(paid - owed + settledOut - settledIn),
-            };
-        });
+        const checkedGroupIds = [...uniqueGroupIds];
+        const allMembers: Array<Record<string, unknown>> = [];
+        for (const gid of checkedGroupIds) {
+            const { members } = this.assertGroupAccess(actor, gid);
+            allMembers.push(...members);
+        }
 
-        const transfers = simplifyDebts(balances);
-        return {
-            balances: balances.sort((a, b) => b.net - a.net),
-            transfers,
-            totalIncluded: roundMoney(totalIncluded),
-            expenseCount,
-        };
+        if (checkedGroupIds.length === 0) {
+            return { balances: [] as NetBalanceEntry[], transfers: [], totalIncluded: 0, expenseCount: 0 };
+        }
+
+        const gPlaceholders = placeholders(checkedGroupIds.length);
+        const allExpenses = this.db
+            .prepare(`SELECT * FROM split_expenses WHERE group_id IN (${gPlaceholders})`)
+            .all(...checkedGroupIds) as Array<Record<string, unknown>>;
+
+        const filteredExpenseIds = allExpenses
+            .filter((e) => !selectedExpSet || selectedExpSet.has(String(e.id)))
+            .map((e) => String(e.id));
+
+        const allShares = filteredExpenseIds.length
+            ? (this.db
+                  .prepare(`SELECT * FROM split_shares WHERE expense_id IN (${placeholders(filteredExpenseIds.length)})`)
+                  .all(...filteredExpenseIds) as Array<Record<string, unknown>>)
+            : [];
+        const sharesByExpense = groupRowsBy(allShares, 'expense_id');
+
+        const allSettlements = selectedExpSet
+            ? []
+            : (this.db
+                  .prepare(`SELECT * FROM split_settlements WHERE group_id IN (${gPlaceholders})`)
+                  .all(...checkedGroupIds) as Array<Record<string, unknown>>);
+
+        return computeBalancesInMemory(allMembers, allExpenses, sharesByExpense, allSettlements, selectedExpSet);
     }
 
     // ==================== EVENT PLANNER ====================
@@ -651,20 +822,29 @@ export class CollabService {
         return EVENT_TEMPLATES;
     }
 
-    private hydrateEvent(row: Record<string, unknown>) {
-        const eventId = String(row.id);
-        const budgetItems = this.db
-            .prepare('SELECT * FROM event_budget_items WHERE event_id = ? ORDER BY created_at ASC')
-            .all(eventId) as Array<Record<string, unknown>>;
-        const guests = this.db
-            .prepare('SELECT * FROM event_guests WHERE event_id = ? ORDER BY created_at ASC')
-            .all(eventId) as Array<Record<string, unknown>>;
-        const tasks = this.db
-            .prepare('SELECT * FROM event_tasks WHERE event_id = ? ORDER BY completed ASC, created_at ASC')
-            .all(eventId) as Array<Record<string, unknown>>;
-        const members = this.db
-            .prepare('SELECT * FROM event_members WHERE event_id = ? ORDER BY created_at ASC')
-            .all(eventId) as Array<Record<string, unknown>>;
+    private hydrateEventsFromRows(rows: Array<Record<string, unknown>>) {
+        if (rows.length === 0) return [];
+
+        const eventIds = rows.map((r) => String(r.id));
+        const ePlaceholders = placeholders(eventIds.length);
+
+        const allBudgetItems = this.db
+            .prepare(`SELECT * FROM event_budget_items WHERE event_id IN (${ePlaceholders}) ORDER BY created_at ASC`)
+            .all(...eventIds) as Array<Record<string, unknown>>;
+        const allGuests = this.db
+            .prepare(`SELECT * FROM event_guests WHERE event_id IN (${ePlaceholders}) ORDER BY created_at ASC`)
+            .all(...eventIds) as Array<Record<string, unknown>>;
+        const allTasks = this.db
+            .prepare(`SELECT * FROM event_tasks WHERE event_id IN (${ePlaceholders}) ORDER BY completed ASC, created_at ASC`)
+            .all(...eventIds) as Array<Record<string, unknown>>;
+        const allMembers = this.db
+            .prepare(`SELECT * FROM event_members WHERE event_id IN (${ePlaceholders}) ORDER BY created_at ASC`)
+            .all(...eventIds) as Array<Record<string, unknown>>;
+
+        const budgetByEvent = groupRowsBy(allBudgetItems, 'event_id');
+        const guestsByEvent = groupRowsBy(allGuests, 'event_id');
+        const tasksByEvent = groupRowsBy(allTasks, 'event_id');
+        const membersByEvent = groupRowsBy(allMembers, 'event_id');
 
         const parseLineItems = (raw: unknown) => {
             try {
@@ -674,102 +854,114 @@ export class CollabService {
                 return [];
             }
         };
-        const budgetTotal = roundMoney(Number(row.budget_total));
 
-        const hydratedItems = budgetItems.map((b) => {
-            const plannedAmount = roundMoney(Number(b.planned_amount));
-            const actualAmount = roundMoney(Number(b.actual_amount));
-            const advanceAmount = roundMoney(Number(b.advance_amount ?? 0));
-            const lineItems = parseLineItems(b.line_items_json);
-            const lineItemsTotal = roundMoney(
-                lineItems.reduce((s: number, it: { qty?: number; unitPrice?: number }) => s + (Number(it.qty) || 1) * (Number(it.unitPrice) || 0), 0),
-            );
-            const effectiveTotal = actualAmount > 0 ? actualAmount : plannedAmount;
+        return rows.map((row) => {
+            const eventId = String(row.id);
+            const budgetItems = budgetByEvent.get(eventId) ?? [];
+            const guests = guestsByEvent.get(eventId) ?? [];
+            const tasks = tasksByEvent.get(eventId) ?? [];
+            const members = membersByEvent.get(eventId) ?? [];
+            const budgetTotal = roundMoney(Number(row.budget_total));
+
+            const hydratedItems = budgetItems.map((b) => {
+                const plannedAmount = roundMoney(Number(b.planned_amount));
+                const actualAmount = roundMoney(Number(b.actual_amount));
+                const advanceAmount = roundMoney(Number(b.advance_amount ?? 0));
+                const lineItems = parseLineItems(b.line_items_json);
+                const lineItemsTotal = roundMoney(
+                    lineItems.reduce((s: number, it: { qty?: number; unitPrice?: number }) => s + (Number(it.qty) || 1) * (Number(it.unitPrice) || 0), 0),
+                );
+                const effectiveTotal = actualAmount > 0 ? actualAmount : plannedAmount;
+                return {
+                    id: String(b.id),
+                    category: String(b.category),
+                    title: String(b.title),
+                    plannedAmount,
+                    actualAmount,
+                    advanceAmount,
+                    advancePaidDate: b.advance_paid_date ? String(b.advance_paid_date) : null,
+                    advanceMode: String(b.advance_mode ?? 'upi'),
+                    balanceDue: roundMoney(Math.max(0, effectiveTotal - advanceAmount)),
+                    dueDate: b.due_date ? String(b.due_date) : null,
+                    vendorName: String(b.vendor_name ?? ''),
+                    vendorPhone: String(b.vendor_phone ?? ''),
+                    vendorEmail: String(b.vendor_email ?? ''),
+                    vendorAddress: String(b.vendor_address ?? ''),
+                    lineItems,
+                    lineItemsTotal,
+                    status: String(b.status),
+                    assignedTo: String(b.assigned_to ?? ''),
+                    notes: String(b.notes ?? ''),
+                };
+            });
+            const totalPlanned = roundMoney(hydratedItems.reduce((s, b) => s + b.plannedAmount, 0));
+            const totalActual = roundMoney(hydratedItems.reduce((s, b) => s + b.actualAmount, 0));
+            const totalAdvance = roundMoney(hydratedItems.reduce((s, b) => s + b.advanceAmount, 0));
+            const balanceDue = roundMoney(hydratedItems.reduce((s, b) => s + b.balanceDue, 0));
+            const confirmedGuests = guests
+                .filter((g) => g.rsvp_status === 'confirmed')
+                .reduce((s, g) => s + 1 + Number(g.plus_ones || 0), 0);
+            const totalInvitedHeads = guests.reduce((s, g) => s + 1 + Number(g.plus_ones || 0), 0);
+            const completedTasks = tasks.filter((t) => Number(t.completed) === 1).length;
+
             return {
-                id: String(b.id),
-                category: String(b.category),
-                title: String(b.title),
-                plannedAmount,
-                actualAmount,
-                advanceAmount,
-                advancePaidDate: b.advance_paid_date ? String(b.advance_paid_date) : null,
-                advanceMode: String(b.advance_mode ?? 'upi'),
-                balanceDue: roundMoney(Math.max(0, effectiveTotal - advanceAmount)),
-                dueDate: b.due_date ? String(b.due_date) : null,
-                vendorName: String(b.vendor_name ?? ''),
-                vendorPhone: String(b.vendor_phone ?? ''),
-                vendorEmail: String(b.vendor_email ?? ''),
-                vendorAddress: String(b.vendor_address ?? ''),
-                lineItems,
-                lineItemsTotal,
-                status: String(b.status),
-                assignedTo: String(b.assigned_to ?? ''),
-                notes: String(b.notes ?? ''),
+                id: eventId,
+                title: String(row.title),
+                type: String(row.type),
+                eventDate: String(row.event_date),
+                location: String(row.location ?? ''),
+                guestTarget: Number(row.guest_target),
+                budgetTotal,
+                currency: String(row.currency),
+                description: String(row.description ?? ''),
+                color: String(row.color),
+                status: String(row.status),
+                linkedSplitGroupId: row.linked_split_group_id ? String(row.linked_split_group_id) : null,
+                createdByEmail: String(row.created_by_email),
+                createdByName: String(row.created_by_name),
+                createdAt: String(row.created_at),
+                summary: {
+                    totalPlanned,
+                    totalActual,
+                    totalAdvance,
+                    balanceDue,
+                    remaining: roundMoney((budgetTotal > 0 ? budgetTotal : totalPlanned) - totalActual),
+                    confirmedGuests,
+                    totalInvitedHeads,
+                    completedTasks,
+                    totalTasks: tasks.length,
+                },
+                members: members.map((m) => ({
+                    id: String(m.id),
+                    name: String(m.name),
+                    email: String(m.email ?? ''),
+                    role: String(m.role),
+                })),
+                budgetItems: hydratedItems,
+                guests: guests.map((g) => ({
+                    id: String(g.id),
+                    name: String(g.name),
+                    email: String(g.email ?? ''),
+                    phone: String(g.phone ?? ''),
+                    groupTag: String(g.group_tag),
+                    plusOnes: Number(g.plus_ones || 0),
+                    rsvpStatus: String(g.rsvp_status),
+                    notes: String(g.notes ?? ''),
+                })),
+                tasks: tasks.map((t) => ({
+                    id: String(t.id),
+                    title: String(t.title),
+                    dueDate: t.due_date ? String(t.due_date) : null,
+                    assignedTo: String(t.assigned_to ?? ''),
+                    priority: String(t.priority),
+                    completed: Number(t.completed) === 1,
+                })),
             };
         });
-        const totalPlanned = roundMoney(hydratedItems.reduce((s, b) => s + b.plannedAmount, 0));
-        const totalActual = roundMoney(hydratedItems.reduce((s, b) => s + b.actualAmount, 0));
-        const totalAdvance = roundMoney(hydratedItems.reduce((s, b) => s + b.advanceAmount, 0));
-        const balanceDue = roundMoney(hydratedItems.reduce((s, b) => s + b.balanceDue, 0));
-        const confirmedGuests = guests
-            .filter((g) => g.rsvp_status === 'confirmed')
-            .reduce((s, g) => s + 1 + Number(g.plus_ones || 0), 0);
-        const totalInvitedHeads = guests.reduce((s, g) => s + 1 + Number(g.plus_ones || 0), 0);
-        const completedTasks = tasks.filter((t) => Number(t.completed) === 1).length;
+    }
 
-        return {
-            id: eventId,
-            title: String(row.title),
-            type: String(row.type),
-            eventDate: String(row.event_date),
-            location: String(row.location ?? ''),
-            guestTarget: Number(row.guest_target),
-            budgetTotal,
-            currency: String(row.currency),
-            description: String(row.description ?? ''),
-            color: String(row.color),
-            status: String(row.status),
-            linkedSplitGroupId: row.linked_split_group_id ? String(row.linked_split_group_id) : null,
-            createdByEmail: String(row.created_by_email),
-            createdByName: String(row.created_by_name),
-            createdAt: String(row.created_at),
-            summary: {
-                totalPlanned,
-                totalActual,
-                totalAdvance,
-                balanceDue,
-                remaining: roundMoney((budgetTotal > 0 ? budgetTotal : totalPlanned) - totalActual),
-                confirmedGuests,
-                totalInvitedHeads,
-                completedTasks,
-                totalTasks: tasks.length,
-            },
-            members: members.map((m) => ({
-                id: String(m.id),
-                name: String(m.name),
-                email: String(m.email ?? ''),
-                role: String(m.role),
-            })),
-            budgetItems: hydratedItems,
-            guests: guests.map((g) => ({
-                id: String(g.id),
-                name: String(g.name),
-                email: String(g.email ?? ''),
-                phone: String(g.phone ?? ''),
-                groupTag: String(g.group_tag),
-                plusOnes: Number(g.plus_ones || 0),
-                rsvpStatus: String(g.rsvp_status),
-                notes: String(g.notes ?? ''),
-            })),
-            tasks: tasks.map((t) => ({
-                id: String(t.id),
-                title: String(t.title),
-                dueDate: t.due_date ? String(t.due_date) : null,
-                assignedTo: String(t.assigned_to ?? ''),
-                priority: String(t.priority),
-                completed: Number(t.completed) === 1,
-            })),
-        };
+    private hydrateEvent(row: Record<string, unknown>) {
+        return this.hydrateEventsFromRows([row])[0]!;
     }
 
     listEvents(actor: ActorContext) {
@@ -782,14 +974,11 @@ export class CollabService {
                 ORDER BY e.event_date ASC, e.created_at DESC
             `)
             .all(email, email) as Array<Record<string, unknown>>;
-        return rows.map((r) => this.hydrateEvent(r));
+        return this.hydrateEventsFromRows(rows);
     }
 
-    getEvent(eventId: string) {
-        const row = this.db
-            .prepare('SELECT * FROM events WHERE id = ?')
-            .get(eventId) as Record<string, unknown> | undefined;
-        if (!row) throw new NotFoundError('Event not found.');
+    getEvent(actor: ActorContext, eventId: string) {
+        const { row } = this.assertEventAccess(actor, eventId);
         return this.hydrateEvent(row);
     }
 
@@ -893,21 +1082,19 @@ export class CollabService {
                 });
             }
 
-            return this.getEvent(eventId);
+            return this.getEvent(actor, eventId);
         });
     }
 
-    deleteEvent(eventId: string) {
+    deleteEvent(actor: ActorContext, eventId: string) {
+        this.assertEventAccess(actor, eventId, 'organizer');
         const res = this.db.prepare('DELETE FROM events WHERE id = ?').run(eventId);
         if (Number(res.changes) === 0) throw new NotFoundError('Event not found.');
         return { deletedId: eventId };
     }
 
-    updateEvent(eventId: string, patch: Record<string, unknown>) {
-        const existing = this.db
-            .prepare('SELECT * FROM events WHERE id = ?')
-            .get(eventId) as Record<string, unknown> | undefined;
-        if (!existing) throw new NotFoundError('Event not found.');
+    updateEvent(actor: ActorContext, eventId: string, patch: Record<string, unknown>) {
+        const { row: existing } = this.assertEventAccess(actor, eventId);
         this.db
             .prepare(`
                 UPDATE events
@@ -927,10 +1114,11 @@ export class CollabService {
                 new Date().toISOString(),
                 eventId,
             );
-        return this.getEvent(eventId);
+        return this.getEvent(actor, eventId);
     }
 
     addBudgetItem(
+        actor: ActorContext,
         eventId: string,
         input: {
             category: string;
@@ -951,7 +1139,7 @@ export class CollabService {
             notes?: string;
         },
     ) {
-        this.getEvent(eventId);
+        this.assertEventAccess(actor, eventId);
         const now = new Date().toISOString();
         const normalizedLines = (input.lineItems ?? []).map((it) => ({
             id: it.id || crypto.randomUUID(),
@@ -991,10 +1179,11 @@ export class CollabService {
                 now,
                 now,
             );
-        return this.getEvent(eventId);
+        return this.getEvent(actor, eventId);
     }
 
-    updateBudgetItem(eventId: string, itemId: string, patch: Record<string, unknown>) {
+    updateBudgetItem(actor: ActorContext, eventId: string, itemId: string, patch: Record<string, unknown>) {
+        this.assertEventAccess(actor, eventId);
         const existing = this.db
             .prepare('SELECT * FROM event_budget_items WHERE id = ? AND event_id = ?')
             .get(itemId, eventId) as Record<string, unknown> | undefined;
@@ -1043,19 +1232,21 @@ export class CollabService {
                 new Date().toISOString(),
                 itemId,
             );
-        return this.getEvent(eventId);
+        return this.getEvent(actor, eventId);
     }
 
-    deleteBudgetItem(eventId: string, itemId: string) {
+    deleteBudgetItem(actor: ActorContext, eventId: string, itemId: string) {
+        this.assertEventAccess(actor, eventId);
         this.db.prepare('DELETE FROM event_budget_items WHERE id = ? AND event_id = ?').run(itemId, eventId);
-        return this.getEvent(eventId);
+        return this.getEvent(actor, eventId);
     }
 
     addGuest(
+        actor: ActorContext,
         eventId: string,
         input: { name: string; email?: string; phone?: string; groupTag?: string; plusOnes?: number; rsvpStatus?: string; notes?: string },
     ) {
-        this.getEvent(eventId);
+        this.assertEventAccess(actor, eventId);
         this.db
             .prepare(`
                 INSERT INTO event_guests (id, event_id, name, email, phone, group_tag, plus_ones, rsvp_status, notes, created_at)
@@ -1073,23 +1264,29 @@ export class CollabService {
                 input.notes?.trim() ?? '',
                 new Date().toISOString(),
             );
-        return this.getEvent(eventId);
+        return this.getEvent(actor, eventId);
     }
 
-    updateGuestRsvp(eventId: string, guestId: string, rsvpStatus: string) {
+    updateGuestRsvp(actor: ActorContext, eventId: string, guestId: string, rsvpStatus: string) {
+        this.assertEventAccess(actor, eventId);
         this.db
             .prepare('UPDATE event_guests SET rsvp_status = ? WHERE id = ? AND event_id = ?')
             .run(rsvpStatus, guestId, eventId);
-        return this.getEvent(eventId);
+        return this.getEvent(actor, eventId);
     }
 
-    deleteGuest(eventId: string, guestId: string) {
+    deleteGuest(actor: ActorContext, eventId: string, guestId: string) {
+        this.assertEventAccess(actor, eventId);
         this.db.prepare('DELETE FROM event_guests WHERE id = ? AND event_id = ?').run(guestId, eventId);
-        return this.getEvent(eventId);
+        return this.getEvent(actor, eventId);
     }
 
-    addTask(eventId: string, input: { title: string; dueDate?: string | null; assignedTo?: string; priority?: string }) {
-        this.getEvent(eventId);
+    addTask(
+        actor: ActorContext,
+        eventId: string,
+        input: { title: string; dueDate?: string | null; assignedTo?: string; priority?: string },
+    ) {
+        this.assertEventAccess(actor, eventId);
         const now = new Date().toISOString();
         this.db
             .prepare(`
@@ -1106,25 +1303,32 @@ export class CollabService {
                 now,
                 now,
             );
-        return this.getEvent(eventId);
+        return this.getEvent(actor, eventId);
     }
 
-    toggleTask(eventId: string, taskId: string, completed: boolean) {
+    toggleTask(actor: ActorContext, eventId: string, taskId: string, completed: boolean) {
+        this.assertEventAccess(actor, eventId);
         this.db
             .prepare('UPDATE event_tasks SET completed = ?, updated_at = ? WHERE id = ? AND event_id = ?')
             .run(completed ? 1 : 0, new Date().toISOString(), taskId, eventId);
-        return this.getEvent(eventId);
+        return this.getEvent(actor, eventId);
     }
 
-    deleteTask(eventId: string, taskId: string) {
+    deleteTask(actor: ActorContext, eventId: string, taskId: string) {
+        this.assertEventAccess(actor, eventId);
         this.db.prepare('DELETE FROM event_tasks WHERE id = ? AND event_id = ?').run(taskId, eventId);
-        return this.getEvent(eventId);
+        return this.getEvent(actor, eventId);
     }
 
     syncEventToSplitwise(actor: ActorContext, eventId: string) {
-        const event = this.getEvent(eventId);
+        const event = this.getEvent(actor, eventId);
         if (event.linkedSplitGroupId) {
-            return { group: this.getGroup(event.linkedSplitGroupId), created: false };
+            try {
+                return { group: this.getGroup(actor, event.linkedSplitGroupId), created: false };
+            } catch (err) {
+                if (!(err instanceof NotFoundError)) throw err;
+                // Linked group was deleted; recover by creating a fresh linked group below
+            }
         }
         const group = this.createGroup(actor, {
             name: `${event.title} (Event Split)`,
@@ -1137,7 +1341,7 @@ export class CollabService {
         });
         this.db.prepare('UPDATE events SET linked_split_group_id = ? WHERE id = ?').run(group.id, eventId);
 
-        const organizer = group.members[0];
+        const organizer = group.members.find((m) => m.role === 'organizer') ?? group.members[0];
         if (organizer) {
             for (const b of event.budgetItems) {
                 if (b.actualAmount > 0) {
@@ -1154,7 +1358,7 @@ export class CollabService {
                 }
             }
         }
-        return { group: this.getGroup(group.id), created: true };
+        return { group: this.getGroup(actor, group.id), created: true };
     }
 
     // ==================== SHAREABLE REPORTS ====================
@@ -1349,11 +1553,11 @@ export class CollabService {
             description: 'Surprise rooftop dinner, custom cake & polaroid booth',
             collaborators: [{ name: 'Kabir Mehta', email: 'kabir@example.com' }],
         });
-        this.addGuest(bday.id, { name: 'Kabir Mehta', groupTag: 'Friends', rsvpStatus: 'confirmed', plusOnes: 0 });
-        this.addGuest(bday.id, { name: 'Arjun Nair', groupTag: 'Friends', rsvpStatus: 'confirmed', plusOnes: 1 });
-        this.addGuest(bday.id, { name: 'Meera Kapoor', groupTag: 'Family', rsvpStatus: 'maybe', plusOnes: 0 });
+        this.addGuest(GUEST_ACTOR, bday.id, { name: 'Kabir Mehta', groupTag: 'Friends', rsvpStatus: 'confirmed', plusOnes: 0 });
+        this.addGuest(GUEST_ACTOR, bday.id, { name: 'Arjun Nair', groupTag: 'Friends', rsvpStatus: 'confirmed', plusOnes: 1 });
+        this.addGuest(GUEST_ACTOR, bday.id, { name: 'Meera Kapoor', groupTag: 'Family', rsvpStatus: 'maybe', plusOnes: 0 });
         if (bday.budgetItems[0]) {
-            this.updateBudgetItem(bday.id, bday.budgetItems[0].id, {
+            this.updateBudgetItem(GUEST_ACTOR, bday.id, bday.budgetItems[0].id, {
                 actualAmount: 7500,
                 advanceAmount: 3000,
                 advancePaidDate: getTodayKey(),

@@ -230,7 +230,7 @@ export function renderSwaggerUiHtml(specUrl = '/api/openapi.json'): string {
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>SpendWise API Dashboard — Swagger UI</title>
-  <link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5.20.1/swagger-ui.css" />
+  <link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5.20.1/swagger-ui.css" crossorigin="anonymous" />
   <style>
     body { margin: 0; background: #090e1a; }
     .topbar { background: #0f172a !important; }
@@ -239,7 +239,7 @@ export function renderSwaggerUiHtml(specUrl = '/api/openapi.json'): string {
 </head>
 <body>
   <div id="swagger-ui"></div>
-  <script src="https://unpkg.com/swagger-ui-dist@5.20.1/swagger-ui-bundle.js"></script>
+  <script src="https://unpkg.com/swagger-ui-dist@5.20.1/swagger-ui-bundle.js" crossorigin="anonymous"></script>
   <script>
     window.ui = SwaggerUIBundle({
       url: ${JSON.stringify(specUrl)},

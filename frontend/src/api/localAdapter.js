@@ -271,6 +271,8 @@ function createInitialState(withDemo = true) {
     return state;
 }
 
+const stateCache = new Map();
+
 function loadState() {
     const session = getLocalSession();
     const isDemo = !session;
@@ -278,8 +280,13 @@ function loadState() {
     try {
         const raw = localStorage.getItem(key);
         if (raw) {
+            const cached = stateCache.get(key);
+            if (cached && cached.raw === raw) {
+                return cached.state;
+            }
             const parsed = JSON.parse(raw);
             if (!Array.isArray(parsed.futureExpenses)) parsed.futureExpenses = [];
+            stateCache.set(key, { raw, state: parsed });
             return parsed;
         }
     } catch {
@@ -291,8 +298,11 @@ function loadState() {
 }
 
 function saveState(state) {
+    const key = getStorageKey();
     try {
-        localStorage.setItem(getStorageKey(), JSON.stringify(state));
+        const raw = JSON.stringify(state);
+        localStorage.setItem(key, raw);
+        stateCache.set(key, { raw, state });
     } catch {
         // ignore
     }
@@ -832,7 +842,8 @@ export const localApi = {
             const state = loadState();
             const p = ensurePlan(state, mk);
             const idx = p.plannedItems.findIndex((i) => i.id === itemId);
-            if (idx >= 0) p.plannedItems[idx] = { ...p.plannedItems[idx], ...data };
+            if (idx < 0) return Promise.reject(new Error('Planned item not found'));
+            p.plannedItems[idx] = { ...p.plannedItems[idx], ...data };
             saveState(state);
             return ok(p.plannedItems[idx]);
         },
@@ -872,7 +883,8 @@ export const localApi = {
         update: (id, data) => {
             const state = loadState();
             const idx = state.recurringItems.findIndex((r) => r.id === id);
-            if (idx >= 0) state.recurringItems[idx] = { ...state.recurringItems[idx], ...data };
+            if (idx < 0) return Promise.reject(new Error('Recurring item not found'));
+            state.recurringItems[idx] = { ...state.recurringItems[idx], ...data };
             saveState(state);
             return ok(state.recurringItems[idx]);
         },
@@ -1109,6 +1121,9 @@ export const localApi = {
             const state = loadState();
             const item = state.futureExpenses.find((f) => f.id === id);
             if (!item) return Promise.reject(new Error('Future plan item not found'));
+            if (item.status === 'completed' && item.linkedExpenseId) {
+                return Promise.reject(new Error('Future plan item is already converted to an expense'));
+            }
             const iso = new Date().toISOString();
             const exp = {
                 id: uid(), title: item.title, amount: item.amount, category: item.category,

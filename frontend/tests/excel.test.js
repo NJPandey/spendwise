@@ -4,7 +4,10 @@ import {
     detectHeaderAndMapping,
     parseDelimitedText,
     parseSmartAmount,
+    parseSmartAmountDetails,
     parseSmartDate,
+    readSpreadsheetFile,
+    MAX_IMPORT_FILE_BYTES,
     transformRowsForImport,
 } from '../src/utils/excel';
 import { DEFAULT_CATEGORIES } from '../src/utils/constants';
@@ -92,5 +95,52 @@ describe('Excel Intelligent Import Engine', () => {
         expect(rolled[0].date).toBe('2026-12-01');
         expect(rolled[0].amount).toBe(800);
         expect(rolled[0].category).toBe('dining');
+    });
+
+    it('detects single-column Cr rows as credits and honors ignoreCredits', () => {
+        expect(parseSmartAmountDetails('500.00 Cr')).toEqual({ value: 500, isCredit: true });
+        expect(parseSmartAmountDetails('₹1,200 CR')).toEqual({ value: 1200, isCredit: true });
+        expect(parseSmartAmountDetails('450 DR')).toEqual({ value: 450, isCredit: false });
+        expect(parseSmartAmountDetails('(300.00)')).toEqual({ value: -300, isCredit: false });
+
+        const rows = [
+            ['Date', 'Description', 'Amount'],
+            ['2026-12-10', 'Salary Refund', '500.00 Cr'],
+            ['2026-12-11', 'Coffee Shop', '250.00 Dr'],
+            ['2026-12-12', 'Book Store', '400.00'],
+        ];
+        const mapping = { date: 0, title: 1, amount: 2, debit: -1, credit: -1, category: -1, paymentMode: -1, notes: -1 };
+
+        const ignored = transformRowsForImport({
+            rows,
+            headerRowIndex: 0,
+            mapping,
+            options: { importGrain: 'raw', amountMode: 'single', ignoreCredits: true, dateFormat: 'auto', skipDuplicates: false, defaultCategory: 'others', defaultPaymentMode: 'upi', customRules: [] },
+            categories: DEFAULT_CATEGORIES,
+            existingExpenses: [],
+        });
+        expect(ignored).toHaveLength(3);
+        expect(ignored[0].status).toBe('skipped');
+        expect(ignored[0].reason).toMatch(/credit/i);
+        expect(ignored[1].status).toBe('ready');
+        expect(ignored[1].amount).toBe(250);
+        expect(ignored[2].status).toBe('ready');
+        expect(ignored[2].amount).toBe(400);
+
+        const included = transformRowsForImport({
+            rows,
+            headerRowIndex: 0,
+            mapping,
+            options: { importGrain: 'raw', amountMode: 'single', ignoreCredits: false, dateFormat: 'auto', skipDuplicates: false, defaultCategory: 'others', defaultPaymentMode: 'upi', customRules: [] },
+            categories: DEFAULT_CATEGORIES,
+            existingExpenses: [],
+        });
+        expect(included[0].status).toBe('ready');
+        expect(included[0].amount).toBe(500);
+    });
+
+    it('rejects files exceeding the 10 MB size cap', async () => {
+        const oversized = { name: 'big.csv', size: MAX_IMPORT_FILE_BYTES + 1, text: async () => '' };
+        await expect(readSpreadsheetFile(oversized)).rejects.toThrow(/10 MB/i);
     });
 });

@@ -60,10 +60,11 @@ export const AppProvider = ({ children }) => {
 
     const notify = useCallback((message, type = 'success') => {
         const id = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+        const duration = type === 'error' ? 6000 : 3200;
         setToasts((prev) => [...prev.slice(-2), { id, message, type }]);
         setTimeout(() => {
             setToasts((prev) => prev.filter((t) => t.id !== id));
-        }, 3200);
+        }, duration);
     }, []);
 
     const dismissToast = useCallback((id) => {

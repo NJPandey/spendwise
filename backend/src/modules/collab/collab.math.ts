@@ -48,6 +48,13 @@ export function computeShares(
         });
     }
 
+    for (const a of allocations) {
+        const v = Number(a.value ?? 0);
+        if (!Number.isFinite(v) || v < 0) {
+            throw new ValidationError('Allocation values must be finite non-negative numbers.');
+        }
+    }
+
     if (method === 'exact') {
         const sumCents = allocations.reduce((s, a) => s + toCents(Number(a.value ?? 0)), 0);
         if (Math.abs(sumCents - totalCents) > 1) {

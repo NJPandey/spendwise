@@ -101,12 +101,12 @@ export class FutureService {
     }
 
     convertToExpense(id: string, options: { date?: string; paymentMode?: FutureExpenseDTO['paymentMode'] } = {}) {
-        const item = this.getById(id);
-        if (item.status === 'completed' && item.linkedExpenseId) {
-            throw new ConflictError('This future plan item has already been logged as an expense.');
-        }
         const now = new Date().toISOString();
         return this.db.transaction(() => {
+            const item = this.getById(id);
+            if (item.status === 'completed' && item.linkedExpenseId) {
+                throw new ConflictError('This future plan item has already been logged as an expense.');
+            }
             const expense = this.expensesRepo.insert({
                 id: crypto.randomUUID(),
                 title: item.title,
@@ -136,7 +136,10 @@ export class FutureService {
         return this.db.transaction(() => {
             const existingHeader = this.plansRepo.getHeader(monthKey);
             if (!existingHeader) {
-                this.plansRepo.upsertHeader(monthKey, settings.defaultMonthlyIncome, 0, '');
+                const defaultSavingsTarget = roundMoney(
+                    (settings.defaultMonthlyIncome * settings.targetSavingsRate) / 100,
+                );
+                this.plansRepo.upsertHeader(monthKey, settings.defaultMonthlyIncome, defaultSavingsTarget, '');
             }
             const existing = this.plansRepo.getPlannedItems(monthKey);
             const existingKeys = new Set(
@@ -253,20 +256,30 @@ export class FutureService {
             });
         }
 
-        // Next 12 months
+        // Next 12 months + yearly rollup headers fetched in a single batch query
         const curMonth = getCurrentMonthKey(now);
-        const months = [];
-        for (let m = 0; m < 12; m++) {
-            const mk = shiftMonthKey(curMonth, m);
+        const forecastMonthKeys = Array.from({ length: 12 }, (_, m) => shiftMonthKey(curMonth, m));
+        const yearSet = new Set<string>([String(now.getFullYear()), String(now.getFullYear() + 1)]);
+        for (const f of activeItems) yearSet.add(f.plannedDate.slice(0, 4));
+        const sortedYears = [...yearSet].sort();
+        const yearMonthKeys: string[] = [];
+        for (const yr of sortedYears) {
+            for (let m = 1; m <= 12; m++) {
+                yearMonthKeys.push(`${yr}-${String(m).padStart(2, '0')}`);
+            }
+        }
+        const headersByMonth = this.plansRepo.getHeadersForMonths([...forecastMonthKeys, ...yearMonthKeys]);
+
+        const months = forecastMonthKeys.map((mk) => {
             const { start, end } = getMonthDateBounds(mk);
             const items = activeItems.filter((f) => f.plannedDate >= start && f.plannedDate <= end);
             const plannedAmount = roundMoney(items.filter((x) => x.status === 'planned').reduce((s, x) => s + x.amount, 0));
-            const header = this.plansRepo.getHeader(mk);
+            const header = headersByMonth.get(mk) ?? null;
             const income = header && header.income > 0 ? header.income : monthlyIncome;
             const totalOutflow = roundMoney(plannedAmount + monthlyRecurringTotal);
             const [yr, mo] = mk.split('-').map(Number);
             const monthIdx = (mo ?? 1) - 1;
-            months.push({
+            return {
                 monthKey: mk,
                 label: `${MONTH_SHORT[monthIdx]} ${yr}`,
                 shortLabel: MONTH_SHORT[monthIdx],
@@ -277,43 +290,45 @@ export class FutureService {
                 totalOutflow,
                 projectedSurplus: roundMoney(income - totalOutflow),
                 items,
-            });
-        }
+            };
+        });
 
-        // Yearly rollups (current year + next year + any further years present)
-        const yearSet = new Set<string>([String(now.getFullYear()), String(now.getFullYear() + 1)]);
-        for (const f of activeItems) yearSet.add(f.plannedDate.slice(0, 4));
-        const years = [...yearSet]
-            .sort()
-            .map((yr) => {
-                const items = activeItems.filter((f) => f.plannedDate.startsWith(yr));
-                const plannedAmount = roundMoney(items.filter((x) => x.status === 'planned').reduce((s, x) => s + x.amount, 0));
-                const recurringAnnual = roundMoney(monthlyRecurringTotal * 12);
-                const incomeAnnual = roundMoney(monthlyIncome * 12);
-                const quarters = [1, 2, 3, 4].map((q) => {
-                    const mStart = String((q - 1) * 3 + 1).padStart(2, '0');
-                    const mEnd = String(q * 3).padStart(2, '0');
-                    const qItems = items.filter((f) => {
-                        const mm = f.plannedDate.slice(5, 7);
-                        return mm >= mStart && mm <= mEnd && f.status === 'planned';
-                    });
-                    return {
-                        quarter: `Q${q}`,
-                        amount: roundMoney(qItems.reduce((s, x) => s + x.amount, 0)),
-                        count: qItems.length,
-                    };
+        // Yearly rollups (respect per-month monthly_plans.income overrides)
+        const years = sortedYears.map((yr) => {
+            const items = activeItems.filter((f) => f.plannedDate.startsWith(yr));
+            const plannedAmount = roundMoney(items.filter((x) => x.status === 'planned').reduce((s, x) => s + x.amount, 0));
+            const recurringAnnual = roundMoney(monthlyRecurringTotal * 12);
+            let incomeAnnual = 0;
+            for (let m = 1; m <= 12; m++) {
+                const mk = `${yr}-${String(m).padStart(2, '0')}`;
+                const header = headersByMonth.get(mk);
+                incomeAnnual += header && header.income > 0 ? header.income : monthlyIncome;
+            }
+            incomeAnnual = roundMoney(incomeAnnual);
+            const quarters = [1, 2, 3, 4].map((q) => {
+                const mStart = String((q - 1) * 3 + 1).padStart(2, '0');
+                const mEnd = String(q * 3).padStart(2, '0');
+                const qItems = items.filter((f) => {
+                    const mm = f.plannedDate.slice(5, 7);
+                    return mm >= mStart && mm <= mEnd && f.status === 'planned';
                 });
                 return {
-                    year: yr,
-                    incomeAnnual,
-                    plannedAmount,
-                    recurringAnnual,
-                    totalOutflow: roundMoney(plannedAmount + recurringAnnual),
-                    projectedSurplus: roundMoney(incomeAnnual - plannedAmount - recurringAnnual),
-                    quarters,
-                    items,
+                    quarter: `Q${q}`,
+                    amount: roundMoney(qItems.reduce((s, x) => s + x.amount, 0)),
+                    count: qItems.length,
                 };
             });
+            return {
+                year: yr,
+                incomeAnnual,
+                plannedAmount,
+                recurringAnnual,
+                totalOutflow: roundMoney(plannedAmount + recurringAnnual),
+                projectedSurplus: roundMoney(incomeAnnual - plannedAmount - recurringAnnual),
+                quarters,
+                items,
+            };
+        });
 
         return {
             summary: {

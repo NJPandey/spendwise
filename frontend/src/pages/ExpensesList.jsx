@@ -12,6 +12,7 @@ import {
     CalendarDays,
     FileSpreadsheet,
     Upload,
+    X,
 } from 'lucide-react';
 import Card from '../components/ui/Card';
 import Input from '../components/ui/Input';
@@ -172,7 +173,18 @@ const ExpensesList = () => {
         paymentMode: filterPayment,
     };
 
-    const csvUrl = api.expenses.exportCsvUrl(filterPayload);
+    const handleExportCsv = () => {
+        const url = api.expenses.exportCsvUrl(filterPayload);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `spendwise_expenses_${getTodayKey()}.csv`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        if (url.startsWith('blob:')) {
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }
+    };
 
     const handleExportXlsx = async () => {
         try {
@@ -238,14 +250,10 @@ const ExpensesList = () => {
                         <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-500" />
                         Export Excel
                     </Button>
-                    <a
-                        href={csvUrl}
-                        download
-                        className="inline-flex items-center justify-center gap-1.5 px-3 h-8 rounded-full border border-line bg-field hover:bg-hover text-xs font-medium text-t1 transition-colors"
-                    >
+                    <Button pill variant="outline" size="sm" onClick={handleExportCsv}>
                         <Download className="w-3.5 h-3.5" />
                         Export CSV
-                    </a>
+                    </Button>
                     <Button pill size="sm" onClick={() => openExpenseDrawer(null)}>
                         <Plus className="w-3.5 h-3.5" />
                         Add
@@ -258,11 +266,25 @@ const ExpensesList = () => {
                 <div className="relative flex-1">
                     <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-t3" />
                     <Input
-                        className="pl-10 rounded-full"
+                        className="pl-10 pr-9 rounded-full"
                         placeholder="Search expenses, notes..."
                         value={searchTerm}
                         onChange={(e) => setSearchTerm(e.target.value)}
                     />
+                    {searchTerm && (
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setSearchTerm('');
+                                setDebouncedSearch('');
+                                setPage(1);
+                            }}
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 h-6 w-6 rounded-full bg-hover flex items-center justify-center text-t3 hover:text-t1 cursor-pointer"
+                            aria-label="Clear search"
+                        >
+                            <X className="w-3.5 h-3.5" />
+                        </button>
+                    )}
                 </div>
                 <div className="flex gap-2">
                     <div className="w-36 shrink-0">
@@ -419,7 +441,7 @@ const ExpensesList = () => {
                                             <button
                                                 type="button"
                                                 onClick={(e) => handleDelete(e, tx)}
-                                                className="hidden sm:flex opacity-0 group-hover:opacity-100 p-1.5 rounded-lg text-t3 hover:text-rose-500 hover:bg-rose-500/10 transition-all cursor-pointer"
+                                                className="flex sm:opacity-60 sm:group-hover:opacity-100 p-1.5 rounded-lg text-t3 hover:text-rose-500 hover:bg-rose-500/10 transition-all cursor-pointer"
                                                 aria-label="Delete"
                                             >
                                                 <Trash2 className="w-4 h-4" />
@@ -468,7 +490,7 @@ const ExpensesList = () => {
                                     <button
                                         type="button"
                                         onClick={(e) => handleDelete(e, tx)}
-                                        className="hidden sm:flex opacity-0 group-hover:opacity-100 p-1 rounded text-t3 hover:text-rose-500 cursor-pointer"
+                                        className="flex sm:opacity-60 sm:group-hover:opacity-100 p-1 rounded text-t3 hover:text-rose-500 cursor-pointer"
                                         aria-label="Delete"
                                     >
                                         <Trash2 className="w-3.5 h-3.5" />

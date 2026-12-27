@@ -60,6 +60,25 @@ export class PlansRepository {
         return row ?? null;
     }
 
+    getHeadersForMonths(monthKeys: string[]): Map<string, PlanHeaderRow> {
+        if (monthKeys.length === 0) return new Map();
+        const uniqueKeys = [...new Set(monthKeys)];
+        const placeholders = uniqueKeys.map(() => '?').join(', ');
+        const rows = this.db
+            .prepare(`SELECT * FROM monthly_plans WHERE month_key IN (${placeholders})`)
+            .all(...uniqueKeys) as unknown as PlanHeaderRow[];
+        return new Map(rows.map((r) => [r.month_key, r]));
+    }
+
+    countStats(): { monthlyPlans: number; plannedItems: number } {
+        const plansRow = this.db.prepare('SELECT COUNT(*) AS count FROM monthly_plans').get() as { count: number };
+        const itemsRow = this.db.prepare('SELECT COUNT(*) AS count FROM planned_items').get() as { count: number };
+        return {
+            monthlyPlans: Number(plansRow.count ?? 0),
+            plannedItems: Number(itemsRow.count ?? 0),
+        };
+    }
+
     ensureHeader(monthKey: string, defaultIncome = 0, defaultSavingsTarget = 0): PlanHeaderRow {
         const existing = this.getHeader(monthKey);
         if (existing) return existing;

@@ -53,6 +53,18 @@ export interface TursoDriverOptions {
     authToken: string;
     fetchImpl?: typeof fetch;
     timeoutMs?: number;
+    maxRetries?: number;
+}
+
+const DEFAULT_TIMEOUT_MS = 8000;
+const DEFAULT_MAX_RETRIES = 2;
+
+function isTransientHttpStatus(status: number): boolean {
+    return status === 429 || status === 502 || status === 503 || status === 504 || status === 500;
+}
+
+function sleep(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 /**
@@ -67,6 +79,7 @@ export class TursoHttpDriver implements DbClient {
     private readonly authToken: string;
     private readonly fetchImpl: typeof fetch;
     private readonly timeoutMs: number;
+    private readonly maxRetries: number;
 
     constructor(options: TursoDriverOptions) {
         if (!options.url) {
@@ -78,7 +91,8 @@ export class TursoHttpDriver implements DbClient {
         this.endpoint = `${normalizeTursoHttpUrl(options.url)}/v2/pipeline`;
         this.authToken = options.authToken;
         this.fetchImpl = options.fetchImpl ?? fetch;
-        this.timeoutMs = options.timeoutMs ?? 15000;
+        this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+        this.maxRetries = options.maxRetries ?? DEFAULT_MAX_RETRIES;
     }
 
     async execute<T = Record<string, unknown>>(sql: string, args: DbParam[] = []): Promise<DbQueryResult<T>> {
@@ -99,61 +113,81 @@ export class TursoHttpDriver implements DbClient {
             })),
             { type: 'close' as const },
         ];
+        const requestBody = JSON.stringify({ requests });
 
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+        let lastError: unknown;
+        for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), this.timeoutMs);
 
-        try {
-            const res = await this.fetchImpl(this.endpoint, {
-                method: 'POST',
-                headers: {
-                    Authorization: `Bearer ${this.authToken}`,
-                    'Content-Type': 'application/json',
-                },
-                body: JSON.stringify({ requests }),
-                signal: controller.signal,
-            });
+            try {
+                const res = await this.fetchImpl(this.endpoint, {
+                    method: 'POST',
+                    headers: {
+                        Authorization: `Bearer ${this.authToken}`,
+                        'Content-Type': 'application/json',
+                    },
+                    body: requestBody,
+                    signal: controller.signal,
+                });
 
-            if (!res.ok) {
-                const body = await res.text().catch(() => '');
-                throw new Error(`Turso HTTP error ${res.status}: ${body.slice(0, 300)}`);
-            }
-
-            const payload = (await res.json()) as HranaPipelineResponse;
-            const output: DbQueryResult[] = [];
-
-            for (let i = 0; i < statements.length; i++) {
-                const entry = payload.results[i];
-                if (!entry) {
-                    throw new Error(`Turso response missing result at index ${i}`);
+                if (!res.ok) {
+                    const body = await res.text().catch(() => '');
+                    const err = new Error(`Turso HTTP error ${res.status}: ${body.slice(0, 300)}`);
+                    if (isTransientHttpStatus(res.status) && attempt < this.maxRetries) {
+                        lastError = err;
+                        await sleep(100 * (attempt + 1));
+                        continue;
+                    }
+                    throw err;
                 }
-                if (entry.type === 'error') {
-                    throw new Error(`Turso SQL error [${entry.error.code ?? 'SQL_ERROR'}]: ${entry.error.message}`);
-                }
-                if (entry.response.type !== 'execute') continue;
 
-                const exec = entry.response.result;
-                const columns = exec.cols.map((c, idx) => c.name ?? `col_${idx}`);
-                const rows = exec.rows.map((row) => {
-                    const obj: Record<string, unknown> = {};
-                    columns.forEach((col, colIdx) => {
-                        obj[col] = decodeCell(row[colIdx] ?? { type: 'null' });
+                const payload = (await res.json()) as HranaPipelineResponse;
+                const output: DbQueryResult[] = [];
+
+                for (let i = 0; i < statements.length; i++) {
+                    const entry = payload.results[i];
+                    if (!entry) {
+                        throw new Error(`Turso response missing result at index ${i}`);
+                    }
+                    if (entry.type === 'error') {
+                        throw new Error(`Turso SQL error [${entry.error.code ?? 'SQL_ERROR'}]: ${entry.error.message}`);
+                    }
+                    if (entry.response.type !== 'execute') continue;
+
+                    const exec = entry.response.result;
+                    const columns = exec.cols.map((c, idx) => c.name ?? `col_${idx}`);
+                    const rows = exec.rows.map((row) => {
+                        const obj: Record<string, unknown> = {};
+                        columns.forEach((col, colIdx) => {
+                            obj[col] = decodeCell(row[colIdx] ?? { type: 'null' });
+                        });
+                        return obj;
                     });
-                    return obj;
-                });
 
-                output.push({
-                    rows,
-                    columns,
-                    rowsAffected: Number(exec.affected_row_count ?? 0),
-                    lastInsertRowid: exec.last_insert_rowid ?? null,
-                });
+                    output.push({
+                        rows,
+                        columns,
+                        rowsAffected: Number(exec.affected_row_count ?? 0),
+                        lastInsertRowid: exec.last_insert_rowid ?? null,
+                    });
+                }
+
+                return output;
+            } catch (err) {
+                lastError = err;
+                const isNonRetryableSql = err instanceof Error && err.message.startsWith('Turso SQL error');
+                const isNonRetryableHttp = err instanceof Error && /^Turso HTTP error (?!429|500|502|503|504)/.test(err.message);
+                if (isNonRetryableSql || isNonRetryableHttp || attempt >= this.maxRetries) {
+                    throw err;
+                }
+                await sleep(100 * (attempt + 1));
+            } finally {
+                clearTimeout(timer);
             }
-
-            return output;
-        } finally {
-            clearTimeout(timer);
         }
+
+        throw lastError instanceof Error ? lastError : new Error('Turso HTTP request failed');
     }
 
     async ping() {

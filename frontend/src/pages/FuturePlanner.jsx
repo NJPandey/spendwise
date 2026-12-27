@@ -689,7 +689,18 @@ const FuturePlanner = () => {
                                         <span>Recurring: {formatCurrency(w.recurringAmount)}</span>
                                     </div>
                                     {w.plannedAmount > 0 && (
-                                        <LiquidProgress value={essPct} tone="brand" height="h-1.5" />
+                                        <div className="space-y-1">
+                                            <div className="flex justify-between text-[11px] text-t3 tabular-nums">
+                                                <span>Essential share</span>
+                                                <span className="font-medium text-t2">{Math.round(essPct)}%</span>
+                                            </div>
+                                            <LiquidProgress
+                                                value={essPct}
+                                                tone="brand"
+                                                height="h-1.5"
+                                                aria-label={`Essential share ${Math.round(essPct)}%`}
+                                            />
+                                        </div>
                                     )}
                                     {w.items.length === 0 ? (
                                         <p className="text-xs text-t3 py-2">No one-off plans yet this week.</p>
@@ -767,6 +778,11 @@ const FuturePlanner = () => {
                                         <span className="font-semibold text-t1 tabular-nums shrink-0">{formatCurrency(item.amount)}</span>
                                     </div>
                                 ))}
+                                {m.items.length > 3 && (
+                                    <p className="text-[11px] font-medium text-accent">
+                                        +{m.items.length - 3} more planned item{m.items.length - 3 === 1 ? '' : 's'}
+                                    </p>
+                                )}
 
                                 <div className="mt-auto pt-2 border-t border-line flex items-center justify-between gap-2">
                                     <button
