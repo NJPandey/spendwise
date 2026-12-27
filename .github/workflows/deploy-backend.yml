@@ -1,29 +1,33 @@
-name: Deploy Full-Stack Backend (Optional)
+name: Deploy Backend (Render)
 
-# Optional manual workflow for deploying the Node/TypeScript + SQLite backend
-# to a container host (Render, Railway, Fly.io, VPS) using GitHub Environment secrets.
-# Configure secrets inside: Settings -> Environments -> production
-#   - BACKEND_DEPLOY_HOOK_URL : Provider webhook URL to trigger redeployment
+# Triggers a Render redeploy via webhook automatically after CI / CD Pipeline
+# succeeds on main (or manually via workflow_dispatch).
+# Optional GitHub secret:
+#   - BACKEND_DEPLOY_HOOK_URL (Render -> Service -> Settings -> Deploy Hook)
 
 on:
   workflow_dispatch:
+  workflow_run:
+    workflows: ["CI / CD Pipeline"]
+    types: [completed]
+    branches: [main]
 
 permissions:
   contents: read
 
 jobs:
-  deploy-backend:
-    name: Trigger Backend Deploy Hook
+  deploy-render:
+    name: Trigger Render Deploy Hook
     runs-on: ubuntu-latest
-    environment: production
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
     steps:
-      - name: Validate configured deploy hook secret
+      - name: Trigger Render Deploy Hook (if configured)
         env:
           HOOK_URL: ${{ secrets.BACKEND_DEPLOY_HOOK_URL }}
         run: |
           if [ -z "$HOOK_URL" ]; then
-            echo "Set BACKEND_DEPLOY_HOOK_URL in GitHub Environment 'production' secrets before running."
-            exit 1
+            echo "BACKEND_DEPLOY_HOOK_URL not set — Render auto-deploys directly from main."
+            exit 0
           fi
           curl -fsSL -X POST "$HOOK_URL"
-          echo "Backend deploy triggered successfully."
+          echo "Render deploy triggered successfully."
