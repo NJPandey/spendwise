@@ -481,7 +481,11 @@ const FuturePlanner = () => {
             <Breadcrumbs
                 items={[
                     { label: 'Overview', to: '/' },
-                    { label: 'Forecast', to: '/future' },
+                    {
+                        label: 'Forecast',
+                        to: '/future',
+                        onClick: () => setHorizon('month'),
+                    },
                     { label: activeHorizonLabel },
                 ]}
             />

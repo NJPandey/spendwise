@@ -8,7 +8,7 @@ const Select = React.forwardRef(({ className, label, error, options = [], groups
         <div className="relative">
             <select
                 className={cn(
-                    'flex h-10 w-full appearance-none rounded-xl border border-line bg-field px-3.5 pr-9 py-2 text-sm text-t1 focus:outline-none focus:ring-2 focus:ring-teal-500/35 focus:border-teal-500/60 transition-all cursor-pointer',
+                    'flex h-10 w-full appearance-none bg-none rounded-xl border border-line bg-field px-3.5 pr-9 py-2 text-sm text-t1 focus:outline-none focus:ring-2 focus:ring-teal-500/35 focus:border-teal-500/60 transition-all cursor-pointer',
                     error && 'border-rose-500 focus:ring-rose-500/30',
                     className,
                 )}

@@ -121,8 +121,30 @@ const Splitwise = () => {
 
     const selectGroup = (id) => {
         setActiveGroupId(id);
-        setSearchParams({ group: id }, { replace: true });
+        setShowMultiSettle(false);
+        setSearchParams({ group: id });
     };
+
+    useEffect(() => {
+        const qp = searchParams.get('group');
+        if (qp && groups.some((g) => g.id === qp)) {
+            Promise.resolve().then(() => setActiveGroupId(qp));
+        }
+    }, [searchParams, groups]);
+
+    useEffect(() => {
+        if (!showCreateGroup && !showAddExpense && !showSettleModal && !showAddMember) return undefined;
+        const onKey = (e) => {
+            if (e.key === 'Escape') {
+                setShowCreateGroup(false);
+                setShowAddExpense(false);
+                setShowSettleModal(false);
+                setShowAddMember(false);
+            }
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [showCreateGroup, showAddExpense, showSettleModal, showAddMember]);
 
     const runMultiPreview = async () => {
         if (!selectedGroupIds.length) {
@@ -214,7 +236,10 @@ const Splitwise = () => {
         e.preventDefault();
         if (!activeGroup) return;
         const amt = Number(newExp.amount);
-        if (!newExp.title.trim() || !(amt > 0)) return;
+        if (!newExp.title.trim() || !(amt > 0)) {
+            notify('Please enter a title and an amount greater than 0', 'error');
+            return;
+        }
         const allocations = activeGroup.members
             .filter((m) => newExp.allocations[m.id]?.included !== false)
             .map((m) => ({
@@ -336,7 +361,21 @@ const Splitwise = () => {
 
     return (
         <div className="space-y-6 animate-fade-up">
-            <Breadcrumbs items={[{ label: 'Overview', to: '/' }, { label: 'Splitwise' }]} />
+            <Breadcrumbs
+                items={[
+                    { label: 'Overview', to: '/' },
+                    {
+                        label: 'Splitwise',
+                        to: '/splits',
+                        onClick: () => setShowMultiSettle(false),
+                    },
+                    ...(showMultiSettle
+                        ? [{ label: 'Multi-Event Settle' }]
+                        : activeGroup
+                          ? [{ label: activeGroup.name }]
+                          : []),
+                ]}
+            />
 
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
@@ -662,11 +701,11 @@ const Splitwise = () => {
 
             {/* Create Group Modal */}
             {showCreateGroup && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
-                    <form onSubmit={handleCreateGroup} className="w-full max-w-md rounded-3xl liquid-panel border border-line p-6 space-y-4">
+                <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+                    <form onSubmit={handleCreateGroup} role="dialog" aria-modal="true" aria-label="Create Split Group" className="w-full max-w-md rounded-3xl liquid-panel border border-line p-6 space-y-4">
                         <div className="flex items-center justify-between">
                             <h3 className="text-base font-bold text-t1">Create Split Group</h3>
-                            <button type="button" onClick={() => setShowCreateGroup(false)} className="text-t3 hover:text-t1 cursor-pointer"><X className="w-4 h-4" /></button>
+                            <button type="button" onClick={() => setShowCreateGroup(false)} aria-label="Close" className="text-t3 hover:text-t1 cursor-pointer"><X className="w-4 h-4" /></button>
                         </div>
                         <input
                             type="text"
@@ -734,11 +773,11 @@ const Splitwise = () => {
 
             {/* Add Member Modal */}
             {showAddMember && activeGroup && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
-                    <form onSubmit={handleAddMember} className="w-full max-w-sm rounded-3xl liquid-panel border border-line p-6 space-y-4">
+                <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+                    <form onSubmit={handleAddMember} role="dialog" aria-modal="true" aria-label="Add Member" className="w-full max-w-sm rounded-3xl liquid-panel border border-line p-6 space-y-4">
                         <div className="flex items-center justify-between">
                             <h3 className="text-base font-bold text-t1">Add Member</h3>
-                            <button type="button" onClick={() => setShowAddMember(false)} className="text-t3 hover:text-t1 cursor-pointer"><X className="w-4 h-4" /></button>
+                            <button type="button" onClick={() => setShowAddMember(false)} aria-label="Close" className="text-t3 hover:text-t1 cursor-pointer"><X className="w-4 h-4" /></button>
                         </div>
                         <input
                             type="text"
@@ -762,11 +801,11 @@ const Splitwise = () => {
 
             {/* Add Shared Expense Modal */}
             {showAddExpense && activeGroup && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
-                    <form onSubmit={handleAddExpense} className="w-full max-w-md rounded-3xl liquid-panel border border-line p-6 space-y-3.5 max-h-[88vh] overflow-y-auto">
+                <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+                    <form onSubmit={handleAddExpense} role="dialog" aria-modal="true" aria-label="Add Shared Expense" className="w-full max-w-md rounded-3xl liquid-panel border border-line p-6 space-y-3.5 max-h-[88vh] overflow-y-auto">
                         <div className="flex items-center justify-between">
                             <h3 className="text-base font-bold text-t1">Add Shared Expense</h3>
-                            <button type="button" onClick={() => setShowAddExpense(false)} className="text-t3 hover:text-t1 cursor-pointer"><X className="w-4 h-4" /></button>
+                            <button type="button" onClick={() => setShowAddExpense(false)} aria-label="Close" className="text-t3 hover:text-t1 cursor-pointer"><X className="w-4 h-4" /></button>
                         </div>
                         <input
                             type="text"
@@ -856,11 +895,11 @@ const Splitwise = () => {
 
             {/* Settle Up Modal */}
             {showSettleModal && activeGroup && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
-                    <form onSubmit={handleRecordSettlement} className="w-full max-w-sm rounded-3xl liquid-panel border border-line p-6 space-y-3.5">
+                <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+                    <form onSubmit={handleRecordSettlement} role="dialog" aria-modal="true" aria-label="Record Settlement" className="w-full max-w-sm rounded-3xl liquid-panel border border-line p-6 space-y-3.5">
                         <div className="flex items-center justify-between">
                             <h3 className="text-base font-bold text-t1">Record Settlement</h3>
-                            <button type="button" onClick={() => setShowSettleModal(false)} className="text-t3 hover:text-t1 cursor-pointer"><X className="w-4 h-4" /></button>
+                            <button type="button" onClick={() => setShowSettleModal(false)} aria-label="Close" className="text-t3 hover:text-t1 cursor-pointer"><X className="w-4 h-4" /></button>
                         </div>
                         <select
                             value={settleForm.fromMemberId}

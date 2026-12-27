@@ -258,7 +258,14 @@ const MonthlyPlanner = () => {
             <Breadcrumbs
                 items={[
                     { label: 'Overview', to: '/' },
-                    { label: 'Budgets', to: '/planner' },
+                    {
+                        label: 'Budgets',
+                        to: '/planner',
+                        onClick: () => {
+                            setTab('budgets');
+                            setGroupFilter('all');
+                        },
+                    },
                     { label: tab === 'bills' ? 'Upcoming Bills' : activeGroupLabel },
                 ]}
             />
@@ -268,7 +275,7 @@ const MonthlyPlanner = () => {
                 <div>
                     <h1 className="text-2xl sm:text-3xl font-bold font-display text-t1">Budgets</h1>
                     <p className="text-xs sm:text-sm text-t2 mt-0.5">
-                        Spendee-style liquid budgets & monthly bill planning.
+                        Liquid budgets & monthly bill planning.
                     </p>
                 </div>
                 <MonthSelector value={monthKey} onChange={handleMonthChange} className="self-start sm:self-auto" />

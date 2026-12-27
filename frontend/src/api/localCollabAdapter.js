@@ -164,6 +164,7 @@ const normEmail = (e) => String(e || '').trim().toLowerCase();
 const todayKey = () => new Date().toISOString().slice(0, 10);
 const personKeyOf = (name, email) => (normEmail(email) ? `email:${normEmail(email)}` : `name:${String(name || '').trim().toLowerCase()}`);
 const ok = (data) => Promise.resolve({ data });
+const fail = (msg) => Promise.reject(new Error(msg));
 
 function getActor(getSessionUser) {
     const u = getSessionUser?.();
@@ -614,8 +615,7 @@ function hydrateEvent(e) {
     const totalPlanned = round2(budgetItems.reduce((s, b) => s + b.plannedAmount, 0));
     const totalActual = round2(budgetItems.reduce((s, b) => s + b.actualAmount, 0));
     const totalAdvance = round2(budgetItems.reduce((s, b) => s + b.advanceAmount, 0));
-    const baseForBalance = totalActual > 0 ? totalActual : totalPlanned;
-    const balanceDue = round2(Math.max(0, baseForBalance - totalAdvance));
+    const balanceDue = round2(budgetItems.reduce((s, b) => s + b.balanceDue, 0));
     const confirmedGuests = e.guests.filter((g) => g.rsvpStatus === 'confirmed').reduce((s, g) => s + 1 + (g.plusOnes || 0), 0);
     const totalHeadcount = e.guests.reduce((s, g) => s + 1 + (g.plusOnes || 0), 0);
     const completedTasks = e.tasks.filter((t) => t.completed).length;
@@ -663,7 +663,7 @@ export function createLocalCollabApi(getSessionUser) {
             getGroup: (id) => {
                 const state = loadCollab(isGuest());
                 const g = state.groups.find((x) => x.id === id);
-                if (!g) throw new Error('Split group not found.');
+                if (!g) return fail('Split group not found.');
                 return ok(hydrateGroup(state, g));
             },
             createGroup: (input) => {
@@ -852,7 +852,7 @@ export function createLocalCollabApi(getSessionUser) {
             list: () => ok(loadCollab(isGuest()).events.map(hydrateEvent)),
             get: (id) => {
                 const e = loadCollab(isGuest()).events.find((x) => x.id === id);
-                if (!e) throw new Error('Event not found.');
+                if (!e) return fail('Event not found.');
                 return ok(hydrateEvent(e));
             },
             create: (input) => {
@@ -1129,7 +1129,7 @@ export function createLocalCollabApi(getSessionUser) {
             getPublic: (token) => {
                 const state = loadCollab(isGuest());
                 const r = state.reports.find((x) => x.token === token && !x.revoked);
-                if (!r) throw new Error('This shared report link is invalid or has been revoked.');
+                if (!r) return fail('This shared report link is invalid or has been revoked.');
                 r.viewsCount += 1;
                 saveCollab(state);
                 return ok(r);

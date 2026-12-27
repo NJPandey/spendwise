@@ -197,7 +197,10 @@ const ExpensesList = () => {
         }
     };
 
-    const breadcrumbItems = [{ label: 'Overview', to: '/' }, { label: 'Timeline', to: '/expenses' }];
+    const breadcrumbItems = [
+        { label: 'Overview', to: '/' },
+        { label: 'Timeline', to: '/expenses', onClick: clearFilters },
+    ];
     if (filterCategory) {
         breadcrumbItems.push({ label: categoryMap.get(filterCategory)?.label || filterCategory });
     } else if (filterPayment) {
@@ -235,11 +238,13 @@ const ExpensesList = () => {
                         <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-500" />
                         Export Excel
                     </Button>
-                    <a href={csvUrl} download>
-                        <Button pill variant="outline" size="sm">
-                            <Download className="w-3.5 h-3.5" />
-                            Export CSV
-                        </Button>
+                    <a
+                        href={csvUrl}
+                        download
+                        className="inline-flex items-center justify-center gap-1.5 px-3 h-8 rounded-full border border-line bg-field hover:bg-hover text-xs font-medium text-t1 transition-colors"
+                    >
+                        <Download className="w-3.5 h-3.5" />
+                        Export CSV
                     </a>
                     <Button pill size="sm" onClick={() => openExpenseDrawer(null)}>
                         <Plus className="w-3.5 h-3.5" />
@@ -254,7 +259,7 @@ const ExpensesList = () => {
                     <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-t3" />
                     <Input
                         className="pl-10 rounded-full"
-                        placeholder="Search expenses, notes, categories..."
+                        placeholder="Search expenses, notes..."
                         value={searchTerm}
                         onChange={(e) => setSearchTerm(e.target.value)}
                     />

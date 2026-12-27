@@ -5,6 +5,13 @@ import Card from '../components/ui/Card';
 import Button from '../components/ui/Button';
 import { api } from '../api/client';
 
+const STATUS_LABELS = {
+    planned: 'Planned',
+    booked: 'Booked',
+    deposit_paid: 'Token Paid',
+    paid: 'Paid in Full',
+};
+
 const fmt = (n, currency = 'INR') =>
     new Intl.NumberFormat(currency === 'INR' ? 'en-IN' : 'en-US', {
         style: 'currency',
@@ -176,7 +183,7 @@ const SharedReport = () => {
                             <p className="text-lg font-bold text-t1 mt-1">{p.eventDate || '—'}</p>
                         </Card>
                         <Card className="p-5">
-                            <p className="text-xs text-t3">Planned / Actual</p>
+                            <p className="text-xs text-t3">Actual / Planned</p>
                             <p className="text-lg font-bold text-t1 mt-1 tabular-nums">{fmt(p.summary?.totalActual ?? p.stats?.totalActual ?? 0, currency)} / {fmt(p.summary?.totalPlanned ?? p.stats?.totalPlanned ?? 0, currency)}</p>
                         </Card>
                         <Card className="p-5">
@@ -198,7 +205,7 @@ const SharedReport = () => {
                                                     {b.vendorName ? ` · ${b.vendorName}` : ''}
                                                     {b.vendorPhone ? ` (${b.vendorPhone})` : ''}
                                                     {b.advanceAmount > 0 ? ` · Token: ${fmt(b.advanceAmount, currency)}` : ''}
-                                                    {' · '}{b.status}
+                                                    {' · '}{STATUS_LABELS[b.status] || b.status}
                                                 </p>
                                             </div>
                                             <span className="font-semibold text-t1 tabular-nums shrink-0">{fmt(b.actualAmount, currency)} / {fmt(b.plannedAmount, currency)}</span>
