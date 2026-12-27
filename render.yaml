@@ -1,0 +1,33 @@
+# Render Blueprint — 100% Free Full-Stack Docker Hosting (No Credit Card Required)
+# Connect this repo at https://dashboard.render.com -> New -> Blueprint
+# Set the `sync: false` secrets securely in Render's Environment tab from your local .env.
+
+services:
+  - type: web
+    name: spendwise
+    runtime: docker
+    plan: free
+    region: singapore
+    branch: main
+    autoDeploy: true
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "4000"
+      - key: TRUST_PROXY
+        value: "true"
+      - key: DB_DRIVER
+        value: turso
+      - key: DB_PATH
+        value: /tmp/spendwise/spendwise.db
+      - key: CORS_ORIGIN
+        sync: false
+      - key: TURSO_DATABASE_URL
+        sync: false
+      - key: TURSO_AUTH_TOKEN
+        sync: false
+      - key: TURSO_AUTH_TOKEN_RO
+        sync: false
