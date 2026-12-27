@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { X, Eye, EyeOff, ShieldCheck, Mail, Lock, User, Wallet } from 'lucide-react';
 import Button from './ui/Button';
 import Input from './ui/Input';
@@ -21,6 +21,9 @@ function getPasswordStrength(pw) {
 
 export const AuthModal = ({ open, initialMode = 'signin', onClose }) => {
     const { signIn, signUp } = useApp();
+    const titleId = useId();
+    const prevFocusRef = useRef(null);
+    const dialogRef = useRef(null);
     const [mode, setMode] = useState(initialMode);
     const [name, setName] = useState('');
     const [email, setEmail] = useState('');
@@ -31,11 +34,35 @@ export const AuthModal = ({ open, initialMode = 'signin', onClose }) => {
 
     useEffect(() => {
         if (!open) return undefined;
+        prevFocusRef.current = document.activeElement;
         const onKey = (e) => {
-            if (e.key === 'Escape') onClose();
+            if (e.key === 'Escape') {
+                onClose();
+                return;
+            }
+            if (e.key === 'Tab' && dialogRef.current) {
+                const focusables = dialogRef.current.querySelectorAll(
+                    'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+                );
+                if (!focusables.length) return;
+                const first = focusables[0];
+                const last = focusables[focusables.length - 1];
+                if (e.shiftKey && document.activeElement === first) {
+                    e.preventDefault();
+                    last.focus();
+                } else if (!e.shiftKey && document.activeElement === last) {
+                    e.preventDefault();
+                    first.focus();
+                }
+            }
         };
         window.addEventListener('keydown', onKey);
-        return () => window.removeEventListener('keydown', onKey);
+        return () => {
+            window.removeEventListener('keydown', onKey);
+            if (prevFocusRef.current && typeof prevFocusRef.current.focus === 'function') {
+                prevFocusRef.current.focus();
+            }
+        };
     }, [open, onClose]);
 
     const strength = useMemo(() => getPasswordStrength(password), [password]);
@@ -65,11 +92,12 @@ export const AuthModal = ({ open, initialMode = 'signin', onClose }) => {
 
     return (
         <div className="fixed inset-0 z-[120] flex items-center justify-center p-4">
-            <div className="absolute inset-0 bg-black/65 backdrop-blur-[4px] animate-fade-in" onClick={onClose} />
+            <div className="absolute inset-0 bg-black/65 backdrop-blur-[4px] animate-fade-in" onClick={onClose} aria-hidden="true" />
             <div
+                ref={dialogRef}
                 role="dialog"
                 aria-modal="true"
-                aria-label={mode === 'signup' ? 'Create Account' : 'Sign In'}
+                aria-labelledby={titleId}
                 className="relative z-10 w-full max-w-md rounded-3xl liquid-panel overflow-hidden animate-fade-up"
             >
                 <div className="px-6 pt-6 pb-4 flex items-start justify-between gap-3">
@@ -78,12 +106,12 @@ export const AuthModal = ({ open, initialMode = 'signin', onClose }) => {
                             <Wallet className="w-5 h-5 text-white" />
                         </div>
                         <div>
-                            <h2 className="text-lg font-bold font-display text-t1">
+                            <h2 id={titleId} className="text-lg font-bold font-display text-t1">
                                 {mode === 'signup' ? 'Create your private tracker' : 'Welcome back'}
                             </h2>
                             <p className="text-xs text-t3">
                                 {mode === 'signup'
-                                    ? 'Clean, isolated database — zero test data.'
+                                    ? 'Your own clean workspace — no sample data.'
                                     : 'Sign in to access your real expenses.'}
                             </p>
                         </div>
@@ -100,6 +128,7 @@ export const AuthModal = ({ open, initialMode = 'signin', onClose }) => {
 
                 <div className="px-6 pb-2">
                     <SegmentedControl
+                        aria-label="Authentication mode"
                         value={mode}
                         onChange={(m) => {
                             setMode(m);
@@ -115,7 +144,10 @@ export const AuthModal = ({ open, initialMode = 'signin', onClose }) => {
 
                 <form onSubmit={handleSubmit} className="p-6 pt-4 space-y-4">
                     {error && (
-                        <div className="rounded-xl bg-rose-500/12 border border-rose-500/30 px-3.5 py-2.5 text-xs text-rose-500 font-medium">
+                        <div
+                            role="alert"
+                            className="rounded-xl bg-rose-500/12 border border-rose-500/30 px-3.5 py-2.5 text-xs text-rose-500 font-medium"
+                        >
                             {error}
                         </div>
                     )}
@@ -124,6 +156,7 @@ export const AuthModal = ({ open, initialMode = 'signin', onClose }) => {
                         <div className="relative">
                             <Input
                                 label="Full Name"
+                                autoComplete="name"
                                 placeholder="e.g. Anjani Pandey"
                                 value={name}
                                 onChange={(e) => setName(e.target.value)}
@@ -157,6 +190,7 @@ export const AuthModal = ({ open, initialMode = 'signin', onClose }) => {
                                 type={showPassword ? 'text' : 'password'}
                                 autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
                                 placeholder={mode === 'signup' ? 'At least 8 characters' : 'Enter your password'}
+                                minLength={mode === 'signup' ? 8 : undefined}
                                 value={password}
                                 onChange={(e) => setPassword(e.target.value)}
                                 className="pl-10 pr-10"
@@ -186,7 +220,7 @@ export const AuthModal = ({ open, initialMode = 'signin', onClose }) => {
                                         />
                                     ))}
                                 </div>
-                                <p className="text-[11px] text-t3">
+                                <p aria-live="polite" className="text-[11px] text-t3">
                                     Password strength: <span className="font-semibold text-t1">{strength.label}</span>
                                 </p>
                             </div>
@@ -197,12 +231,12 @@ export const AuthModal = ({ open, initialMode = 'signin', onClose }) => {
                         {mode === 'signup' ? 'Create Free Account' : 'Sign In'}
                     </Button>
 
-                    <div className="pt-2 flex items-center gap-2 text-[11px] text-t3 justify-center">
+                    <div className="pt-2 flex items-center gap-2 text-[11px] text-t3 justify-center text-center">
                         <ShieldCheck className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
                         <span>
                             {import.meta.env.VITE_DEMO_MODE === 'true'
-                                ? 'Isolated per-user storage saved locally in this browser.'
-                                : 'Scrypt-hashed auth · Separate SQLite database per user.'}
+                                ? 'Your account data stays private in this browser.'
+                                : 'Encrypted password · Your data stays private to your account.'}
                         </span>
                     </div>
                 </form>

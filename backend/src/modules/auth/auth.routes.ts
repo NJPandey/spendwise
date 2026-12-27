@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { Router, type Request, type Response } from 'express';
 import { TooManyRequestsError, UnauthorizedError } from '../../shared/errors.js';
 import { asyncHandler, getValidated, sendOk, validate } from '../../shared/http.js';
@@ -50,18 +51,105 @@ function clearSessionCookie(res: Response) {
     res.setHeader('Set-Cookie', `${SESSION_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax`);
 }
 
-function createAuthRateLimiter(enabled: boolean, maxAttempts = 25, windowMs = 15 * 60 * 1000) {
-    const hits = new Map<string, number[]>();
-    return (req: Request, _res: Response, next: (err?: unknown) => void) => {
-        if (!enabled) return next();
-        const key = `${req.ip || 'unknown'}:${String(req.body?.email ?? '').toLowerCase()}`;
-        const now = Date.now();
-        const recent = (hits.get(key) ?? []).filter((ts) => now - ts < windowMs);
+const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
+const RATE_LIMIT_MAX_PER_IP = 30;
+const RATE_LIMIT_MAX_PER_ACCOUNT = 10;
+const RATE_LIMIT_MAX_KEYS = 10_000;
+const RATE_LIMIT_PRUNE_INTERVAL_MS = 60 * 1000;
+
+export function createAuthRateLimiter(
+    enabled: boolean,
+    options: {
+        maxPerIp?: number;
+        maxPerAccount?: number;
+        windowMs?: number;
+        maxKeys?: number;
+    } = {},
+) {
+    const maxPerIp = options.maxPerIp ?? RATE_LIMIT_MAX_PER_IP;
+    const maxPerAccount = options.maxPerAccount ?? RATE_LIMIT_MAX_PER_ACCOUNT;
+    const windowMs = options.windowMs ?? RATE_LIMIT_WINDOW_MS;
+    const maxKeys = options.maxKeys ?? RATE_LIMIT_MAX_KEYS;
+
+    const ipHits = new Map<string, number[]>();
+    const accountHits = new Map<string, number[]>();
+    let lastPruneAt = Date.now();
+
+    const pruneStore = (store: Map<string, number[]>, now: number) => {
+        for (const [key, timestamps] of store) {
+            const recent = timestamps.filter((ts) => now - ts < windowMs);
+            if (recent.length === 0) {
+                store.delete(key);
+            } else if (recent.length !== timestamps.length) {
+                store.set(key, recent);
+            }
+        }
+        while (store.size > maxKeys) {
+            const oldestKey = store.keys().next().value;
+            if (oldestKey === undefined) break;
+            store.delete(oldestKey);
+        }
+    };
+
+    const touchKey = (store: Map<string, number[]>, key: string, maxAttempts: number, now: number): boolean => {
+        const recent = (store.get(key) ?? []).filter((ts) => now - ts < windowMs);
         if (recent.length >= maxAttempts) {
-            return next(new TooManyRequestsError('Too many authentication attempts. Please try again in a few minutes.'));
+            store.set(key, recent);
+            return false;
         }
         recent.push(now);
-        hits.set(key, recent);
+        // Refresh insertion order for FIFO/LRU-style cap eviction
+        store.delete(key);
+        store.set(key, recent);
+        if (store.size > maxKeys) {
+            const oldestKey = store.keys().next().value;
+            if (oldestKey !== undefined) store.delete(oldestKey);
+        }
+        return true;
+    };
+
+    const getAccountKey = (req: Request): string | null => {
+        const rawEmail = req.body?.email;
+        if (typeof rawEmail === 'string' && rawEmail.trim()) {
+            return `email:${rawEmail.trim().toLowerCase()}`;
+        }
+        const token = extractSessionToken(req);
+        if (token) {
+            const digest = crypto.createHash('sha256').update(token).digest('hex').slice(0, 16);
+            return `session:${digest}`;
+        }
+        return null;
+    };
+
+    return (req: Request, _res: Response, next: (err?: unknown) => void) => {
+        if (!enabled) return next();
+        const now = Date.now();
+        if (now - lastPruneAt >= RATE_LIMIT_PRUNE_INTERVAL_MS || ipHits.size > maxKeys || accountHits.size > maxKeys) {
+            lastPruneAt = now;
+            pruneStore(ipHits, now);
+            pruneStore(accountHits, now);
+        }
+
+        const ipKey = `ip:${req.ip || 'unknown'}`;
+        const ipRecent = (ipHits.get(ipKey) ?? []).filter((ts) => now - ts < windowMs);
+        if (ipRecent.length >= maxPerIp) {
+            ipHits.set(ipKey, ipRecent);
+            return next(new TooManyRequestsError('Too many authentication attempts. Please try again in a few minutes.'));
+        }
+
+        const accountKey = getAccountKey(req);
+        if (accountKey) {
+            const accRecent = (accountHits.get(accountKey) ?? []).filter((ts) => now - ts < windowMs);
+            if (accRecent.length >= maxPerAccount) {
+                accountHits.set(accountKey, accRecent);
+                return next(new TooManyRequestsError('Too many authentication attempts for this account. Please try again in a few minutes.'));
+            }
+        }
+
+        touchKey(ipHits, ipKey, maxPerIp, now);
+        if (accountKey) {
+            touchKey(accountHits, accountKey, maxPerAccount, now);
+        }
         next();
     };
 }
@@ -136,6 +224,7 @@ export function createAuthRouter(service: AuthService, options: { isProd: boolea
 
     router.post(
         '/change-password',
+        limit,
         validate(changePasswordSchema, 'body'),
         asyncHandler(async (req, res) => {
             const ctx = requireAuth(req);
@@ -171,6 +260,7 @@ export function createAuthRouter(service: AuthService, options: { isProd: boolea
 
     router.delete(
         '/account',
+        limit,
         validate(deleteAccountSchema, 'body'),
         asyncHandler(async (req, res) => {
             const ctx = requireAuth(req);

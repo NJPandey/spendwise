@@ -10,6 +10,7 @@ import { createDatabase, type AppDatabase } from './db/connection.js';
 import { runMigrations } from './db/migrations.js';
 import { seedDatabase } from './db/seed.js';
 import { errorHandler, sendOk } from './shared/http.js';
+import { UnauthorizedError } from './shared/errors.js';
 import { CategoriesRepository } from './modules/categories/categories.repository.js';
 import { CategoriesService } from './modules/categories/categories.service.js';
 import { createCategoriesRouter } from './modules/categories/categories.routes.js';
@@ -152,11 +153,14 @@ export function createApp(
     options: CreateAppOptions = {},
 ): AppContext {
     const live = buildWorkspace(db, 'live');
-    const demoBundle: WorkspaceBundle | null = demoDb ? buildWorkspace(demoDb, 'demo') : null;
+    let demoBundle: WorkspaceBundle | null = null;
     let demoInitialized = false;
 
     const ensureDemoReady = (): WorkspaceBundle => {
-        if (!demoBundle) return live;
+        if (!demoDb) return live;
+        if (!demoBundle) {
+            demoBundle = buildWorkspace(demoDb, 'demo');
+        }
         if (!demoInitialized) {
             demoInitialized = true;
             const stats = demoBundle.services.backup.getStats();
@@ -167,7 +171,8 @@ export function createApp(
         return demoBundle;
     };
 
-    // Physically isolated SQLite database per registered user
+    // Bounded LRU cache of physically isolated SQLite databases per registered user
+    const MAX_USER_WORKSPACES = 64;
     const userWorkspaces = new Map<string, WorkspaceBundle>();
     const safeUserId = (userId: string) => userId.replace(/[^a-zA-Z0-9_-]/g, '');
     const getUserDbPath = (userId: string) =>
@@ -175,9 +180,30 @@ export function createApp(
             ? ':memory:'
             : path.join(config.usersDbDir, `${safeUserId(userId)}.db`);
 
+    const evictOldestUserWorkspace = () => {
+        if (userWorkspaces.size < MAX_USER_WORKSPACES) return;
+        const oldestKey = userWorkspaces.keys().next().value;
+        if (oldestKey === undefined) return;
+        const oldestBundle = userWorkspaces.get(oldestKey);
+        userWorkspaces.delete(oldestKey);
+        if (oldestBundle) {
+            try {
+                oldestBundle.db.close();
+            } catch {
+                // ignore
+            }
+        }
+    };
+
     const getUserWorkspace = (userId: string): WorkspaceBundle => {
         const existing = userWorkspaces.get(userId);
-        if (existing) return existing;
+        if (existing) {
+            // Refresh LRU recency
+            userWorkspaces.delete(userId);
+            userWorkspaces.set(userId, existing);
+            return existing;
+        }
+        evictOldestUserWorkspace();
         const userDb = createDatabase(getUserDbPath(userId));
         const bundle = buildWorkspace(userDb, 'user');
         userWorkspaces.set(userId, bundle);
@@ -223,10 +249,6 @@ export function createApp(
     if (authDb) {
         const authRepo = new AuthRepository(authDb);
         authService = new AuthService(authRepo, {
-            onUserCreated: (userId) => {
-                // Pre-create clean empty database for new user immediately on signup
-                getUserWorkspace(userId);
-            },
             onUserDeleted: (userId) => {
                 removeUserWorkspace(userId);
             },
@@ -245,7 +267,19 @@ export function createApp(
 
     app.use(
         helmet({
-            contentSecurityPolicy: false,
+            contentSecurityPolicy: {
+                directives: {
+                    defaultSrc: ["'self'"],
+                    scriptSrc: ["'self'"],
+                    styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+                    imgSrc: ["'self'", 'data:', 'https:'],
+                    fontSrc: ["'self'", 'data:', 'https://fonts.gstatic.com'],
+                    connectSrc: ["'self'", 'https:'],
+                    objectSrc: ["'none'"],
+                    baseUri: ["'self'"],
+                    frameAncestors: ["'none'"],
+                },
+            },
         }),
     );
     app.use(compression());
@@ -283,11 +317,26 @@ export function createApp(
         );
     }
 
+    // Resolve session once per request and prevent caching private API responses
+    app.use('/api/v1', (req: Request, res: Response, next) => {
+        if (req.path !== '/openapi.json') {
+            res.setHeader('Cache-Control', 'private, no-store');
+        }
+        if (authService) {
+            res.locals.sessionCtx = authService.authenticateToken(extractSessionToken(req));
+        } else {
+            res.locals.sessionCtx = null;
+        }
+        next();
+    });
+
     // Collaborative Splitwise, Event Planner, Broadcast Notifications & Shareable Reports
     if (collabService || collabDemoService) {
         const collabRouter = createCollabRouter(
             (req) => {
-                const sessionCtx = authService ? authService.authenticateToken(extractSessionToken(req)) : null;
+                const sessionCtx = (req.res?.locals?.sessionCtx ?? null) as
+                    | ReturnType<AuthService['authenticateToken']>
+                    | null;
                 if (sessionCtx && collabService) {
                     return {
                         service: collabService,
@@ -299,10 +348,10 @@ export function createApp(
                     };
                 }
                 const demo = ensureCollabDemo();
-                if (demo && (options.guestDemoDefault || !collabService)) {
+                if (demo && options.guestDemoDefault) {
                     return { service: demo, actor: GUEST_ACTOR };
                 }
-                return { service: collabService!, actor: GUEST_ACTOR };
+                throw new UnauthorizedError('Authentication required to access collaborative workspaces');
             },
             () => {
                 const list: CollabService[] = [];
@@ -320,31 +369,34 @@ export function createApp(
     // - Guest (not signed in) => Test Data walkthrough sandbox (when guestDemoDefault is true)
     app.use('/api/v1', (req: Request, res: Response, next) => {
         if (authService) {
-            const sessionCtx = authService.authenticateToken(extractSessionToken(req));
+            const sessionCtx = (res.locals.sessionCtx ?? null) as
+                | ReturnType<AuthService['authenticateToken']>
+                | null;
             if (sessionCtx) {
                 const userBundle = getUserWorkspace(sessionCtx.user.id);
                 res.setHeader('X-SpendWise-Mode', 'user');
                 return userBundle.router(req, res, next);
             }
-            if (options.guestDemoDefault && demoBundle) {
+            if (options.guestDemoDefault && demoDb) {
                 const demo = ensureDemoReady();
                 res.setHeader('X-SpendWise-Mode', 'guest-demo');
                 return demo.router(req, res, next);
             }
         }
 
-        const target = resolveHeaderMode(req) === 'demo' && demoBundle ? ensureDemoReady() : live;
+        const target = resolveHeaderMode(req) === 'demo' && demoDb ? ensureDemoReady() : live;
         res.setHeader('X-SpendWise-Mode', target === demoBundle ? 'demo' : 'live');
         target.router(req, res, next);
     });
 
     // Interactive OpenAPI 3.1 / Swagger UI Dashboard (single source of truth)
     app.get(['/api/openapi.json', '/api/v1/openapi.json'], (_req, res) => {
+        res.setHeader('Cache-Control', 'public, max-age=300');
         res.json(OPENAPI_SPEC);
     });
     app.get(['/api/docs', '/api/docs/'], (_req, res) => {
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
-        res.setHeader('Content-Security-Policy', "default-src 'self' https://unpkg.com; style-src 'self' 'unsafe-inline' https://unpkg.com; script-src 'self' 'unsafe-inline' https://unpkg.com; img-src 'self' data: https:;");
+        res.setHeader('Content-Security-Policy', "default-src 'self' https://unpkg.com; style-src 'self' 'unsafe-inline' https://unpkg.com; script-src 'self' 'unsafe-inline' https://unpkg.com; img-src 'self' data: https:; object-src 'none'; base-uri 'self'; frame-ancestors 'none';");
         res.send(renderSwaggerUiHtml('/api/openapi.json'));
     });
 
@@ -360,8 +412,23 @@ export function createApp(
     ];
     const distDir = distCandidates.find((dir) => fs.existsSync(path.join(dir, 'index.html')));
     if (config.env === 'production' && distDir) {
-        app.use(express.static(distDir, { maxAge: '1h' }));
+        const assetsDir = path.join(distDir, 'assets');
+        if (fs.existsSync(assetsDir)) {
+            app.use('/assets', express.static(assetsDir, { maxAge: '1y', immutable: true }));
+        }
+        app.use(
+            express.static(distDir, {
+                index: false,
+                maxAge: '1h',
+                setHeaders: (res, filePath) => {
+                    if (filePath.endsWith('.html')) {
+                        res.setHeader('Cache-Control', 'no-cache');
+                    }
+                },
+            }),
+        );
         app.get(/^(?!\/api\/).*/, (_req, res) => {
+            res.setHeader('Cache-Control', 'no-cache');
             res.sendFile(path.join(distDir, 'index.html'));
         });
     }
@@ -371,7 +438,7 @@ export function createApp(
     return {
         app,
         db,
-        demoDb: demoBundle?.db ?? null,
+        demoDb: demoDb ?? null,
         authDb,
         collabDb,
         collabDemoDb,

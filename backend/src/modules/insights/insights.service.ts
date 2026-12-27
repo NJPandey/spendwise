@@ -46,6 +46,12 @@ const WALLET_META: Array<{ id: string; label: string; accent: string }> = [
     { id: 'wallet', label: 'E-Wallet', accent: '#E11D48' },
 ];
 
+const computeEffectiveSavings = (income: number, actualSpending: number, actualSavings: number): number =>
+    income > 0 ? roundMoney(Math.max(actualSavings, income - actualSpending)) : actualSavings;
+
+const computeSavingsRatePct = (income: number, actualSpending: number, actualSavings: number): number =>
+    income > 0 ? roundMoney((computeEffectiveSavings(income, actualSpending, actualSavings) / income) * 100) : 0;
+
 export class InsightsService {
     constructor(
         private readonly expensesRepo: ExpensesRepository,
@@ -141,13 +147,14 @@ export class InsightsService {
                 ? roundMoney(remainingForDaily / progress.daysRemaining)
                 : 0;
 
-        const savingsRatePct =
-            plan.income > 0
-                ? roundMoney(((plan.income - plan.totals.actualSpending) / plan.income) * 100)
-                : 0;
+        const savingsRatePct = computeSavingsRatePct(
+            plan.income,
+            plan.totals.actualSpending,
+            plan.totals.actualSavings,
+        );
 
         const pendingItems = plan.plannedItems.filter((i) => !i.completed);
-        const insights = this.buildInsightsReport(monthKey);
+        const insights = this.buildInsightsReport(monthKey, { plan, prevPlan, actualsByCat });
 
         return {
             monthKey,
@@ -178,13 +185,20 @@ export class InsightsService {
         };
     }
 
-    buildInsightsReport(monthKeyInput?: string): InsightsReportDTO {
+    buildInsightsReport(
+        monthKeyInput?: string,
+        preloaded?: {
+            plan: ReturnType<PlansService['getPlan']>;
+            prevPlan: ReturnType<PlansService['getPlan']>;
+            actualsByCat: ReturnType<ExpensesRepository['sumByCategoryForMonth']>;
+        },
+    ): InsightsReportDTO {
         const monthKey = monthKeyInput ?? getCurrentMonthKey();
         const prevMonth = shiftMonthKey(monthKey, -1);
 
-        const plan = this.plansService.getPlan(monthKey);
-        const prevPlan = this.plansService.getPlan(prevMonth);
-        const actualsByCat = this.expensesRepo.sumByCategoryForMonth(monthKey);
+        const plan = preloaded?.plan ?? this.plansService.getPlan(monthKey);
+        const prevPlan = preloaded?.prevPlan ?? this.plansService.getPlan(prevMonth);
+        const actualsByCat = preloaded?.actualsByCat ?? this.expensesRepo.sumByCategoryForMonth(monthKey);
         const { progress, projectedMonthEndSpending } = this.computeProjection(monthKey, actualsByCat);
 
         const income = plan.income;
@@ -203,12 +217,12 @@ export class InsightsService {
         const wantsActual = roundMoney((groupMap.get('lifestyle')?.actual ?? 0) + (groupMap.get('other')?.actual ?? 0));
         const wantsPlanned = roundMoney((groupMap.get('lifestyle')?.planned ?? 0) + (groupMap.get('other')?.planned ?? 0));
         // Effective savings = explicit savings category OR income - spending if income is set
-        const effectiveSavings = income > 0 ? roundMoney(Math.max(actualSavings, income - actualSpending)) : actualSavings;
+        const effectiveSavings = computeEffectiveSavings(income, actualSpending, actualSavings);
         const savingsPlanned = roundMoney(groupMap.get('savings')?.planned ?? plan.savingsTarget);
 
         const pctOf = (val: number) => (income > 0 ? roundMoney((val / income) * 100) : 0);
 
-        const savingsRatePct = pctOf(effectiveSavings);
+        const savingsRatePct = computeSavingsRatePct(income, actualSpending, actualSavings);
         const projectedSurplus = income > 0 ? roundMoney(income - projectedMonthEndSpending) : 0;
 
         const baseBudget =
@@ -509,7 +523,7 @@ export class InsightsService {
         const trendKeys = getRecentMonthKeys(monthKey, 6);
         const trendAgg = this.expensesRepo.sumByMonthRange(trendKeys[0]!, trendKeys[trendKeys.length - 1]!);
         const trend: MonthlyTrendPointDTO[] = trendKeys.map((mk) => {
-            const p = this.plansService.getPlan(mk);
+            const p = mk === monthKey ? plan : mk === prevMonth ? prevPlan : this.plansService.getPlan(mk);
             const agg = trendAgg.get(mk);
             const spending = agg ? roundMoney(agg.needsTotal + agg.wantsTotal + agg.debtTotal + (agg.total - agg.needsTotal - agg.wantsTotal - agg.debtTotal - agg.savingsTotal)) : 0;
             const savings = agg ? agg.savingsTotal : 0;

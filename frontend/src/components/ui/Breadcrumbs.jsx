@@ -29,7 +29,10 @@ const Breadcrumbs = ({ items = [], className }) => {
                                 {item.label}
                             </button>
                         ) : (
-                            <span className={cn(isLast ? 'text-t2 font-medium' : 'text-t3', 'truncate')}>
+                            <span
+                                aria-current={isLast ? 'page' : undefined}
+                                className={cn(isLast ? 'text-t2 font-medium' : 'text-t3', 'truncate')}
+                            >
                                 {item.label}
                             </span>
                         )}

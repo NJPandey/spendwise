@@ -140,4 +140,76 @@ describe('localCollabAdapter Promise contract (GitHub Pages mode)', () => {
         await api.events.remove(ev.id);
         await api.splits.deleteGroup(g.id);
     });
+
+    it('namespaces collab storage per user so local accounts do not leak data', async () => {
+        let activeUser = { id: 'user-a', name: 'Alice', email: 'alice@example.com' };
+        const api = createLocalCollabApi(() => activeUser);
+
+        const groupA = await api.splits.createGroup({
+            name: 'Alice Secret Trip',
+            type: 'trip',
+            members: [{ name: 'Alice', email: 'alice@example.com' }],
+        });
+        expect((await api.splits.listGroups()).data.some((g) => g.id === groupA.data.id)).toBe(true);
+
+        // Switch to User B
+        activeUser = { id: 'user-b', name: 'Bob', email: 'bob@example.com' };
+        const groupsB = await api.splits.listGroups();
+        expect(groupsB.data.some((g) => g.id === groupA.data.id)).toBe(false);
+        expect(groupsB.data).toHaveLength(0);
+
+        // Switch back to User A
+        activeUser = { id: 'user-a', name: 'Alice', email: 'alice@example.com' };
+        expect((await api.splits.listGroups()).data.some((g) => g.id === groupA.data.id)).toBe(true);
+    });
+
+    it('rejects expired shared report links in reports.getPublic', async () => {
+        const api = createLocalCollabApi(() => null);
+        const shared = await api.reports.share({
+            reportType: 'event_plan',
+            title: 'Expired Report',
+            expiresInDays: -1,
+            payload: { ok: true },
+        });
+        await expect(api.reports.getPublic(shared.data.token)).rejects.toThrow(/expired/i);
+    });
+
+    it('rejects negative and NaN allocation values in computeShares', async () => {
+        const api = createLocalCollabApi(() => null);
+        const gRes = await api.splits.createGroup({
+            name: 'Validation Group',
+            type: 'trip',
+            members: [
+                { name: 'Alice', email: 'alice@demo.local' },
+                { name: 'Bob', email: 'bob@demo.local' },
+            ],
+        });
+        const [m1, m2] = gRes.data.members;
+
+        await expect(
+            api.splits.addExpense(gRes.data.id, {
+                title: 'Negative Exact',
+                amount: 100,
+                paidByMemberId: m1.id,
+                splitMethod: 'exact',
+                allocations: [
+                    { memberId: m1.id, value: 150 },
+                    { memberId: m2.id, value: -50 },
+                ],
+            }),
+        ).rejects.toThrow(/non-negative/i);
+
+        await expect(
+            api.splits.addExpense(gRes.data.id, {
+                title: 'NaN Percent',
+                amount: 100,
+                paidByMemberId: m1.id,
+                splitMethod: 'percent',
+                allocations: [
+                    { memberId: m1.id, value: Number.NaN },
+                    { memberId: m2.id, value: 50 },
+                ],
+            }),
+        ).rejects.toThrow(/non-negative|finite/i);
+    });
 });

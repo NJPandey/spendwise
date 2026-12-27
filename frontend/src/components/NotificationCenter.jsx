@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Bell, AlertTriangle, AlertCircle, Info, CheckCircle2, Check, X } from 'lucide-react';
 import { api } from '../api/client';
@@ -15,6 +15,21 @@ const LEVEL_META = {
     success: { icon: CheckCircle2, color: 'text-emerald-500', bg: 'bg-emerald-500/12' },
 };
 
+const formatRelativeTime = (iso) => {
+    if (!iso) return null;
+    const date = new Date(iso);
+    if (Number.isNaN(date.getTime())) return null;
+    const diffMs = Date.now() - date.getTime();
+    const diffMin = Math.floor(diffMs / 60000);
+    if (diffMin < 1) return 'Just now';
+    if (diffMin < 60) return `${diffMin}m ago`;
+    const diffHr = Math.floor(diffMin / 60);
+    if (diffHr < 24) return `${diffHr}h ago`;
+    const diffDay = Math.floor(diffHr / 24);
+    if (diffDay < 7) return `${diffDay}d ago`;
+    return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+};
+
 const NotificationCenter = () => {
     const { dataVersion } = useApp();
     const [open, setOpen] = useState(false);
@@ -28,7 +43,7 @@ const NotificationCenter = () => {
         }
     });
 
-    useEffect(() => {
+    const fetchNotifications = useCallback(() => {
         let cancelled = false;
         api.insights
             .notifications(getCurrentMonthKey())
@@ -41,7 +56,16 @@ const NotificationCenter = () => {
         return () => {
             cancelled = true;
         };
-    }, [dataVersion, open]);
+    }, []);
+
+    // Fetch on mount and when dataVersion changes
+    useEffect(() => fetchNotifications(), [dataVersion, fetchNotifications]);
+
+    // Re-fetch only when opening the popover (never on close)
+    useEffect(() => {
+        if (!open) return undefined;
+        return fetchNotifications();
+    }, [open, fetchNotifications]);
 
     useEffect(() => {
         if (!open) return undefined;
@@ -66,9 +90,10 @@ const NotificationCenter = () => {
         })),
     ];
     const unreadCount = merged.filter((item) => item.isUnread).length;
+    const badgeLabel = unreadCount > 9 ? '9+' : String(unreadCount);
 
     const markAllRead = () => {
-        const next = alerts.map((a) => a.id);
+        const next = Array.from(new Set([...readIds, ...alerts.map((a) => a.id)]));
         setReadIds(next);
         try {
             localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
@@ -108,18 +133,19 @@ const NotificationCenter = () => {
                 onClick={() => setOpen((v) => !v)}
                 className="relative h-9 w-9 rounded-xl border border-line bg-field hover:bg-hover flex items-center justify-center text-t2 hover:text-t1 transition-colors cursor-pointer"
                 aria-label={`Notifications (${unreadCount} unread)`}
+                aria-expanded={open}
             >
                 <Bell className="w-4 h-4" />
                 {unreadCount > 0 && (
                     <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center shadow-sm tabular-nums">
-                        {unreadCount}
+                        {badgeLabel}
                     </span>
                 )}
             </button>
 
             {open && (
                 <>
-                    <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
+                    <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} aria-hidden="true" />
                     <div
                         role="dialog"
                         aria-label="Notifications"
@@ -135,7 +161,7 @@ const NotificationCenter = () => {
                                     <button
                                         type="button"
                                         onClick={markAllRead}
-                                        className="inline-flex items-center gap-1 text-[11px] font-medium text-teal-500 hover:text-teal-400 cursor-pointer"
+                                        className="inline-flex items-center gap-1 text-[11px] font-medium text-accent hover:opacity-80 cursor-pointer"
                                     >
                                         <Check className="w-3.5 h-3.5" />
                                         Mark read
@@ -162,6 +188,7 @@ const NotificationCenter = () => {
                                     const meta = LEVEL_META[a.level] || LEVEL_META.info;
                                     const Icon = meta.icon;
                                     const isUnread = a.isUnread;
+                                    const relTime = formatRelativeTime(a.createdAt || a.timestamp);
                                     return (
                                         <Link
                                             key={`${a.isCollab ? 'c' : 'a'}-${a.id}`}
@@ -181,10 +208,13 @@ const NotificationCenter = () => {
                                             <div className="min-w-0 flex-1">
                                                 <div className="flex items-center justify-between gap-2">
                                                     <p className="text-xs font-semibold text-t1 truncate">{a.title}</p>
-                                                    {isUnread && <span className="w-2 h-2 rounded-full bg-teal-500 shrink-0" />}
+                                                    <div className="flex items-center gap-1.5 shrink-0">
+                                                        {relTime && <span className="text-[11px] text-t3 tabular-nums">{relTime}</span>}
+                                                        {isUnread && <span className="w-2 h-2 rounded-full bg-teal-500" />}
+                                                    </div>
                                                 </div>
                                                 <p className="text-[11px] text-t2 mt-0.5 leading-relaxed">{a.message}</p>
-                                                <span className="inline-block mt-1.5 text-[11px] font-medium text-teal-500">
+                                                <span className="inline-block mt-1.5 text-[11px] font-medium text-accent">
                                                     {a.actionLabel || 'View'} →
                                                 </span>
                                             </div>

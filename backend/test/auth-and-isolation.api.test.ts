@@ -1,8 +1,11 @@
+import express from 'express';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import request from 'supertest';
 import { createDatabase, type AppDatabase } from '../src/db/connection.js';
 import { createApp } from '../src/app.js';
 import type { AppConfig } from '../src/config/env.js';
+import { createAuthRateLimiter } from '../src/modules/auth/auth.routes.js';
+import { errorHandler } from '../src/shared/http.js';
 
 function createMultiTenantTestApp() {
     const db = createDatabase(':memory:');
@@ -194,5 +197,44 @@ describe('Multi-User Auth & Database Isolation', () => {
 
         const afterDel = await request(app).get('/api/v1/auth/me').set('Authorization', `Bearer ${token2}`);
         expect(afterDel.body.data.authenticated).toBe(false);
+    });
+
+    it('enforces per-account and per-IP auth rate limits and bounds stored keys', async () => {
+        const limiterApp = express();
+        limiterApp.use(express.json());
+        const limit = createAuthRateLimiter(true, {
+            maxPerIp: 5,
+            maxPerAccount: 3,
+            windowMs: 60_000,
+            maxKeys: 2,
+        });
+        limiterApp.post('/signin', limit, (_req, res) => res.json({ ok: true }));
+        limiterApp.post('/change-password', limit, (_req, res) => res.json({ ok: true }));
+        limiterApp.delete('/account', limit, (_req, res) => res.json({ ok: true }));
+        limiterApp.use(errorHandler);
+
+        // Per-account limit: 3 allowed, 4th returns 429
+        for (let i = 0; i < 3; i++) {
+            await request(limiterApp).post('/signin').send({ email: 'victim@example.com' }).expect(200);
+        }
+        await request(limiterApp).post('/signin').send({ email: 'victim@example.com' }).expect(429);
+
+        // Per-IP limit catches password spraying across rotating emails (3 used above + 2 more = 5, 6th returns 429)
+        await request(limiterApp).post('/signin').send({ email: 'other1@example.com' }).expect(200);
+        await request(limiterApp).post('/signin').send({ email: 'other2@example.com' }).expect(200);
+        await request(limiterApp).post('/signin').send({ email: 'other3@example.com' }).expect(429);
+
+        // Per-session account key also rate limits /change-password and DELETE /account
+        const sessionLimiterApp = express();
+        sessionLimiterApp.use(express.json());
+        const sessionLimit = createAuthRateLimiter(true, { maxPerIp: 20, maxPerAccount: 2, windowMs: 60_000 });
+        sessionLimiterApp.post('/change-password', sessionLimit, (_req, res) => res.json({ ok: true }));
+        sessionLimiterApp.delete('/account', sessionLimit, (_req, res) => res.json({ ok: true }));
+        sessionLimiterApp.use(errorHandler);
+
+        const authHeader = 'Bearer tok_1234567890abcdef';
+        await request(sessionLimiterApp).post('/change-password').set('Authorization', authHeader).send({}).expect(200);
+        await request(sessionLimiterApp).delete('/account').set('Authorization', authHeader).send({}).expect(200);
+        await request(sessionLimiterApp).post('/change-password').set('Authorization', authHeader).send({}).expect(429);
     });
 });

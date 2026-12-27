@@ -1,8 +1,10 @@
 import React from 'react';
 import { cn } from '../../utils/cn';
 
-const SegmentedControl = ({ options = [], value, onChange, size = 'md', className }) => (
+const SegmentedControl = ({ options = [], value, onChange, size = 'md', className, 'aria-label': ariaLabel }) => (
     <div
+        role="tablist"
+        aria-label={ariaLabel}
         className={cn(
             'inline-flex items-center rounded-full border border-line bg-field p-1 gap-0.5',
             className,
@@ -14,6 +16,8 @@ const SegmentedControl = ({ options = [], value, onChange, size = 'md', classNam
                 <button
                     key={opt.value}
                     type="button"
+                    role="tab"
+                    aria-selected={active}
                     onClick={() => onChange(opt.value)}
                     className={cn(
                         'inline-flex items-center justify-center gap-1.5 rounded-full font-medium transition-all duration-200 cursor-pointer whitespace-nowrap',

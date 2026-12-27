@@ -131,8 +131,8 @@ jobs:
             --build-arg VITE_BASE_PATH=/${{ github.event.repository.name }}/ \
             --build-arg VITE_API_BASE_URL="${{ vars.VITE_API_BASE_URL || '' }}" \
             --output type=local,dest=pages-out \
-            --cache-from type=gha \
-            --cache-to type=gha,mode=max \
+            --cache-from type=gha,scope=pages \
+            --cache-to type=gha,mode=max,scope=pages \
             .
       - uses: actions/upload-pages-artifact@v5
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
@@ -153,12 +153,15 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: fullstack-build
+      - name: Get Playwright version
+        id: pw-version
+        run: echo "version=$(node -p "require('./package-lock.json').packages['node_modules/@playwright/test'].version")" >> "$GITHUB_OUTPUT"
       - name: Cache Playwright Chromium
         uses: actions/cache@v6
         id: pw-cache
         with:
           path: ~/.cache/ms-playwright
-          key: pw-chromium-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          key: pw-chromium-${{ runner.os }}-${{ steps.pw-version.outputs.version }}
       - name: Install Playwright Chromium (if cache miss)
         if: steps.pw-cache.outputs.cache-hit != 'true'
         run: npx playwright install --with-deps chromium
@@ -203,8 +206,8 @@ jobs:
           tags: |
             ${{ steps.img.outputs.name }}:latest
             ${{ steps.img.outputs.name }}:${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=runtime
+          cache-to: type=gha,mode=max,scope=runtime
 
   deploy-pages:
     name: 9. Deploy to GitHub Pages (Free)

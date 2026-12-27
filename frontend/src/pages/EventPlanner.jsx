@@ -631,7 +631,7 @@ const EventPlanner = () => {
 
                             {tab === 'guests' && (
                                 <Card className="p-5 space-y-4">
-                                    <form onSubmit={handleAddGuest} className="grid grid-cols-1 sm:grid-cols-5 gap-2">
+                                    <form onSubmit={handleAddGuest} className="grid grid-cols-1 sm:grid-cols-6 gap-2">
                                         <input
                                             type="text"
                                             required
@@ -647,10 +647,24 @@ const EventPlanner = () => {
                                             onChange={(e) => setGuestForm({ ...guestForm, phone: e.target.value })}
                                             className="px-3 py-2 rounded-xl bg-field border border-line text-xs text-t1"
                                         />
+                                        <select
+                                            aria-label="Guest group tag"
+                                            value={guestForm.groupTag}
+                                            onChange={(e) => setGuestForm({ ...guestForm, groupTag: e.target.value })}
+                                            className="px-3 py-2 rounded-xl bg-field border border-line text-xs text-t1"
+                                        >
+                                            <option value="Family">Family</option>
+                                            <option value="Friends">Friends</option>
+                                            <option value="Bride Side">Bride Side</option>
+                                            <option value="Groom Side">Groom Side</option>
+                                            <option value="Office">Office</option>
+                                            <option value="VIP">VIP</option>
+                                        </select>
                                         <input
                                             type="number"
                                             min="0"
                                             placeholder="+Ones"
+                                            aria-label="Plus ones"
                                             value={guestForm.plusOnes}
                                             onChange={(e) => setGuestForm({ ...guestForm, plusOnes: e.target.value })}
                                             className="px-3 py-2 rounded-xl bg-field border border-line text-xs text-t1"

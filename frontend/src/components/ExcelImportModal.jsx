@@ -82,7 +82,7 @@ export const ExcelImportModal = ({ open, onClose }) => {
             categories,
             existingExpenses,
         });
-        return base.map((row, idx) => (rowOverrides[idx] ? { ...row, ...rowOverrides[idx] } : row));
+        return base.map((row) => (rowOverrides[row.rowNumber] ? { ...row, ...rowOverrides[row.rowNumber] } : row));
     }, [currentSheet, headerRowIndex, mapping, options, categories, existingExpenses, rowOverrides]);
 
     const stats = useMemo(() => {
@@ -411,9 +411,23 @@ export const ExcelImportModal = ({ open, onClose }) => {
                                             description="Only import outgoing expenses from bank statements."
                                         />
                                         <Toggle
+                                            checked={Boolean(options.invertSigns)}
+                                            onChange={(v) => updateOption({ invertSigns: v })}
+                                            label="Invert signs (+/-)"
+                                            description="Flip sign on single-column bank exports where expenses are negative."
+                                        />
+                                        <Toggle
                                             checked={options.markFixed}
                                             onChange={(v) => updateOption({ markFixed: v })}
                                             label="Mark imported rows as Fixed bills"
+                                        />
+                                        <Input
+                                            label="Skip Footer Rows"
+                                            type="number"
+                                            min="0"
+                                            max="50"
+                                            value={String(options.skipFooterRows || 0)}
+                                            onChange={(e) => updateOption({ skipFooterRows: Math.max(0, Number(e.target.value) || 0) })}
                                         />
                                     </div>
                                 </div>
@@ -522,7 +536,7 @@ export const ExcelImportModal = ({ open, onClose }) => {
                                                                     onChange={(e) =>
                                                                         setRowOverrides((o) => ({
                                                                             ...o,
-                                                                            [idx]: { category: e.target.value },
+                                                                            [row.rowNumber]: { category: e.target.value },
                                                                         }))
                                                                     }
                                                                     className="bg-field border border-line rounded-lg px-1.5 py-0.5 text-[11px] text-t1"
@@ -557,6 +571,11 @@ export const ExcelImportModal = ({ open, onClose }) => {
                                     </tbody>
                                 </table>
                             </div>
+                            {previewRows.length > 100 && (
+                                <p className="text-[11px] text-t3 text-center">
+                                    Showing first 100 of <strong className="text-t1">{previewRows.length}</strong> rows in preview. All <strong className="text-t1">{stats.readyCount}</strong> ready row{stats.readyCount === 1 ? '' : 's'} will be imported.
+                                </p>
+                            )}
                         </div>
                     )}
 
@@ -565,7 +584,7 @@ export const ExcelImportModal = ({ open, onClose }) => {
                             <CheckCircle2 className="w-12 h-12 text-emerald-500 mx-auto" />
                             <h3 className="text-xl font-bold font-display text-t1">Import Complete!</h3>
                             <p className="text-sm text-t2">
-                                Added <strong className="text-emerald-500">{importResult.imported}</strong> expense{importResult.imported === 1 ? '' : 's'} into your{' '}
+                                Added <strong className="text-emerald-500">{importResult.imported}</strong> expense{importResult.imported === 1 ? '' : 's'} into{' '}
                                 <strong>{isAuthenticated ? 'your private workspace' : 'Test Walkthrough'}</strong>.
                                 {importResult.skippedDuplicates > 0 && ` Skipped ${importResult.skippedDuplicates} duplicate${importResult.skippedDuplicates === 1 ? '' : 's'}.`}
                             </p>

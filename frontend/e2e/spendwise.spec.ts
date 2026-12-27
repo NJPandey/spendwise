@@ -20,9 +20,9 @@ test.describe('SpendWise E2E', () => {
         const aliceEmail = `alice-${tag}@example.com`;
         const bobEmail = `bob-${tag}@example.com`;
 
-        // 1. Unauthenticated guest lands in Test Walkthrough by default
+        // 1. Unauthenticated guest lands in Demo Mode by default
         await page.goto('/');
-        await expect(page.getByText(/SpendWise Walkthrough/i)).toBeVisible();
+        await expect(page.getByText(/Exploring Demo Mode/i)).toBeVisible();
         await expect(page.getByText('Wallets')).toBeVisible();
         await expect(page.getByText('Spending Breakdown')).toBeVisible();
 
@@ -36,11 +36,11 @@ test.describe('SpendWise E2E', () => {
         // 3. Forecast page (right below Budgets) across Day / Week / Month / Year
         await page.goto('/future');
         await expect(page.getByRole('heading', { name: 'Forecast' })).toBeVisible();
-        await page.getByRole('button', { name: 'Day' }).click();
+        await page.getByRole('tab', { name: 'Day' }).click();
         await expect(page.getByText('Day Cashflow Projection')).toBeVisible();
-        await page.getByRole('button', { name: 'Week' }).click();
+        await page.getByRole('tab', { name: 'Week' }).click();
         await expect(page.getByText('This Week', { exact: true }).first()).toBeVisible();
-        await page.getByRole('button', { name: 'Year' }).click();
+        await page.getByRole('tab', { name: 'Year' }).click();
         await expect(page.getByText(/Annual Roadmap/i).first()).toBeVisible();
 
         // 4. Splitwise & Event Planner in Walkthrough mode
@@ -69,7 +69,7 @@ test.describe('SpendWise E2E', () => {
         } else {
             await page.getByRole('button', { name: /Sign Up/i }).click();
         }
-        const authDialog = page.getByRole('dialog', { name: 'Create Account' });
+        const authDialog = page.getByRole('dialog', { name: /Create your private tracker/i });
         await expect(authDialog).toBeVisible();
         await authDialog.getByPlaceholder(/Anjani Pandey/i).fill('Alice Real');
         await authDialog.getByPlaceholder(/you@example.com/i).fill(aliceEmail);
@@ -77,20 +77,20 @@ test.describe('SpendWise E2E', () => {
         await authDialog.getByRole('button', { name: 'Create Free Account' }).click();
         await expect(authDialog).toBeHidden();
 
-        // No walkthrough banner once signed in, and starts completely empty!
-        await expect(page.getByText(/SpendWise Walkthrough/i)).toBeHidden();
+        // No demo mode banner once signed in, and starts completely empty!
+        await expect(page.getByText(/Exploring Demo Mode/i)).toBeHidden();
         await expect(page.getByText('STEP 01')).toBeVisible();
         await expect(page.getByText('Morning Espresso')).toBeHidden();
 
         // Quick-add real expense for Alice & verify persistence across reload
         if (isMobile) {
-            await page.getByRole('button', { name: 'Add expense' }).click();
+            await page.getByRole('button', { name: 'Add expense' }).first().click();
         } else {
-            await page.getByRole('button', { name: 'Add Expense' }).click();
+            await page.getByRole('button', { name: 'Add Expense' }).first().click();
         }
         const drawer = page.getByRole('dialog');
         await drawer.getByRole('button', { name: '+500' }).click();
-        await drawer.getByPlaceholder(/Morning coffee/i).fill('Alice Real Groceries');
+        await drawer.getByLabel(/Note \/ Title/i).fill('Alice Real Groceries');
         await drawer.getByRole('button', { name: 'Save Expense' }).click();
         await expect(drawer).toBeHidden();
         await expect(page.getByText('Alice Real Groceries')).toBeVisible();
@@ -98,14 +98,14 @@ test.describe('SpendWise E2E', () => {
         await page.reload();
         await expect(page.getByText('Alice Real Groceries')).toBeVisible();
 
-        // 6. Sign out -> returns to Test Walkthrough
+        // 6. Sign out -> returns to Demo Mode
         await page.getByRole('button', { name: 'Sign out' }).click();
-        await expect(page.getByText(/SpendWise Walkthrough/i)).toBeVisible();
+        await expect(page.getByText(/Exploring Demo Mode/i)).toBeVisible();
         await expect(page.getByText('Alice Real Groceries')).toBeHidden();
 
         // 7. Bob creates an account -> completely isolated from Alice AND Test Data
         await page.getByRole('button', { name: 'Create Free Account' }).click();
-        const bobDialog = page.getByRole('dialog', { name: 'Create Account' });
+        const bobDialog = page.getByRole('dialog', { name: /Create your private tracker/i });
         await bobDialog.getByPlaceholder(/Anjani Pandey/i).fill('Bob Real');
         await bobDialog.getByPlaceholder(/you@example.com/i).fill(bobEmail);
         await bobDialog.getByPlaceholder(/At least 8 characters/i).fill('BobPass456!');

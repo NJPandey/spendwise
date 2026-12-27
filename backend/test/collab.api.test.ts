@@ -65,6 +65,45 @@ describe('Splitwise Math Engine', () => {
         expect(weighted.map((s) => s.amount)).toEqual([100, 200]);
     });
 
+    it('rejects negative, NaN, and non-finite allocation values in exact, percent, and shares modes', () => {
+        expect(() =>
+            computeShares(100, 'exact', [
+                { memberId: 'a', value: 150 },
+                { memberId: 'b', value: -50 },
+            ]),
+        ).toThrow();
+        expect(() =>
+            computeShares(100, 'exact', [
+                { memberId: 'a', value: Number.NaN },
+                { memberId: 'b', value: 100 },
+            ]),
+        ).toThrow();
+        expect(() =>
+            computeShares(100, 'percent', [
+                { memberId: 'a', value: 120 },
+                { memberId: 'b', value: -20 },
+            ]),
+        ).toThrow();
+        expect(() =>
+            computeShares(100, 'percent', [
+                { memberId: 'a', value: Number.POSITIVE_INFINITY },
+                { memberId: 'b', value: 0 },
+            ]),
+        ).toThrow();
+        expect(() =>
+            computeShares(100, 'shares', [
+                { memberId: 'a', value: 2 },
+                { memberId: 'b', value: -1 },
+            ]),
+        ).toThrow();
+        expect(() =>
+            computeShares(100, 'shares', [
+                { memberId: 'a', value: Number.NaN },
+                { memberId: 'b', value: 1 },
+            ]),
+        ).toThrow();
+    });
+
     it('minimizes transfers across multiple friends via simplifyDebts', () => {
         const transfers = simplifyDebts([
             { personKey: 'a', name: 'Alice', email: 'a@x.com', paid: 100, owed: 40, settledIn: 0, settledOut: 0, net: 60 },
@@ -285,5 +324,158 @@ describe('Collab API: Splitwise Sync, Event Planner & Shareable Reports', () => 
 
         await alice.delete(`/api/v1/reports/shared/${token}`).expect(200);
         await request(app).get(`/api/v1/reports/public/${token}`).expect(404);
+    });
+
+    it('blocks cross-user IDOR on split groups, events, shares, and settle-preview', async () => {
+        const alice = request.agent(app);
+        const bob = request.agent(app);
+        const eve = request.agent(app);
+
+        await alice.post('/api/v1/auth/signup').send({ name: 'Alice', email: 'alice-idor@test.com', password: 'Password123!' }).expect(201);
+        await bob.post('/api/v1/auth/signup').send({ name: 'Bob', email: 'bob-idor@test.com', password: 'Password123!' }).expect(201);
+        await eve.post('/api/v1/auth/signup').send({ name: 'Eve', email: 'eve-idor@test.com', password: 'Password123!' }).expect(201);
+
+        // Alice creates a group inviting Bob (Eve is an outsider)
+        // Put Bob at index 0 to verify organizer role is assigned by owner email, not idx === 0
+        const gRes = await alice
+            .post('/api/v1/splits/groups')
+            .send({
+                name: 'Alice Private Trip',
+                type: 'trip',
+                members: [
+                    { name: 'Bob', email: 'bob-idor@test.com' },
+                    { name: 'Alice', email: 'alice-idor@test.com' },
+                ],
+            })
+            .expect(201);
+        const group = gRes.body.data;
+        const aliceMem = group.members.find((m: { email: string }) => m.email === 'alice-idor@test.com');
+        const bobMem = group.members.find((m: { email: string }) => m.email === 'bob-idor@test.com');
+        expect(aliceMem.role).toBe('organizer');
+        expect(bobMem.role).toBe('member');
+
+        // Rejects invalid non-empty email via Zod .email()
+        await alice
+            .post(`/api/v1/splits/groups/${group.id}/members`)
+            .send({ name: 'Bad', email: 'not-an-email' })
+            .expect(400);
+
+        const expRes = await alice
+            .post(`/api/v1/splits/groups/${group.id}/expenses`)
+            .send({
+                title: 'Private Hotel',
+                amount: 2000,
+                paidByMemberId: aliceMem.id,
+                splitMethod: 'equal',
+                date: '2026-12-26',
+                allocations: [{ memberId: aliceMem.id }, { memberId: bobMem.id }],
+            })
+            .expect(201);
+        const exp = expRes.body.data.expenses[0];
+        const aliceShare = exp.shares.find((s: { memberId: string }) => s.memberId === aliceMem.id);
+        const bobShare = exp.shares.find((s: { memberId: string }) => s.memberId === bobMem.id);
+
+        // Rejects foreign memberId in allocations/paidByMemberId
+        const otherGroupRes = await eve
+            .post('/api/v1/splits/groups')
+            .send({ name: 'Eve Group', type: 'other', members: [] })
+            .expect(201);
+        const eveMem = otherGroupRes.body.data.members[0];
+        await alice
+            .post(`/api/v1/splits/groups/${group.id}/expenses`)
+            .send({
+                title: 'Injected Member',
+                amount: 100,
+                paidByMemberId: aliceMem.id,
+                splitMethod: 'equal',
+                date: '2026-12-26',
+                allocations: [{ memberId: eveMem.id }],
+            })
+            .expect(400);
+
+        // Eve (outsider) is denied with 403 on every group endpoint
+        await eve.get(`/api/v1/splits/groups/${group.id}`).expect(403);
+        await eve.delete(`/api/v1/splits/groups/${group.id}`).expect(403);
+        await eve.post(`/api/v1/splits/groups/${group.id}/members`).send({ name: 'Intruder' }).expect(403);
+        await eve.post(`/api/v1/splits/groups/${group.id}/expenses`).send({
+            title: 'Fake',
+            amount: 10,
+            paidByMemberId: aliceMem.id,
+            splitMethod: 'equal',
+            date: '2026-12-26',
+            allocations: [{ memberId: aliceMem.id }],
+        }).expect(403);
+        await eve.delete(`/api/v1/splits/groups/${group.id}/expenses/${exp.id}`).expect(403);
+        await eve.post(`/api/v1/splits/expenses/${exp.id}/shares/${bobShare.id}/verify`).send({ status: 'disputed' }).expect(403);
+        await eve.post(`/api/v1/splits/groups/${group.id}/settlements`).send({
+            fromMemberId: bobMem.id,
+            toMemberId: aliceMem.id,
+            amount: 500,
+        }).expect(403);
+        await eve.post('/api/v1/splits/settle-preview').send({ groupIds: [group.id] }).expect(403);
+        await eve.post('/api/v1/splits/settle-preview').send({ groupIds: [], expenseIds: [exp.id] }).expect(403);
+
+        // Non-organizer member Bob cannot delete group, add members, or verify Alice's share
+        await bob.delete(`/api/v1/splits/groups/${group.id}`).expect(403);
+        await bob.post(`/api/v1/splits/groups/${group.id}/members`).send({ name: 'Bob Friend' }).expect(403);
+        await bob.post(`/api/v1/splits/expenses/${exp.id}/shares/${aliceShare.id}/verify`).send({ status: 'disputed' }).expect(403);
+        // Bob can verify his own share
+        await bob.post(`/api/v1/splits/expenses/${exp.id}/shares/${bobShare.id}/verify`).send({ status: 'verified' }).expect(200);
+
+        // Alice creates a private event; Eve is denied on every event endpoint
+        const evRes = await alice
+            .post('/api/v1/events')
+            .send({
+                title: 'Alice Birthday',
+                type: 'birthday',
+                eventDate: '2026-12-30',
+                applyTemplate: true,
+            })
+            .expect(201);
+        const ev = evRes.body.data;
+
+        await eve.get(`/api/v1/events/${ev.id}`).expect(403);
+        await eve.patch(`/api/v1/events/${ev.id}`).send({ title: 'Hacked' }).expect(403);
+        await eve.delete(`/api/v1/events/${ev.id}`).expect(403);
+        await eve.post(`/api/v1/events/${ev.id}/budget`).send({ category: 'food', title: 'X', plannedAmount: 100 }).expect(403);
+        await eve.patch(`/api/v1/events/${ev.id}/budget/${ev.budgetItems[0].id}`).send({ plannedAmount: 1 }).expect(403);
+        await eve.delete(`/api/v1/events/${ev.id}/budget/${ev.budgetItems[0].id}`).expect(403);
+        await eve.post(`/api/v1/events/${ev.id}/guests`).send({ name: 'Spy' }).expect(403);
+        await eve.post(`/api/v1/events/${ev.id}/tasks`).send({ title: 'Spy Task' }).expect(403);
+        await eve.post(`/api/v1/events/${ev.id}/sync-splitwise`).expect(403);
+
+        // Invalid guest email rejected
+        await alice.post(`/api/v1/events/${ev.id}/guests`).send({ name: 'Bad', email: 'bad-email' }).expect(400);
+    });
+
+    it('recovers syncEventToSplitwise when linkedSplitGroupId points to a deleted group', async () => {
+        const alice = request.agent(app);
+        await alice.post('/api/v1/auth/signup').send({ name: 'Alice', email: 'alice-recover@test.com', password: 'Password123!' }).expect(201);
+
+        const evRes = await alice
+            .post('/api/v1/events')
+            .send({
+                title: 'Reunion Dinner',
+                type: 'birthday',
+                eventDate: '2026-12-31',
+                applyTemplate: true,
+            })
+            .expect(201);
+        const ev = evRes.body.data;
+
+        const firstSync = await alice.post(`/api/v1/events/${ev.id}/sync-splitwise`).expect(201);
+        const firstGroupId = firstSync.body.data.group.id;
+        expect(firstSync.body.data.created).toBe(true);
+
+        // Re-sync returns existing group
+        const repeatSync = await alice.post(`/api/v1/events/${ev.id}/sync-splitwise`).expect(201);
+        expect(repeatSync.body.data.created).toBe(false);
+        expect(repeatSync.body.data.group.id).toBe(firstGroupId);
+
+        // Delete linked group and sync again — should recover by creating a new group
+        await alice.delete(`/api/v1/splits/groups/${firstGroupId}`).expect(200);
+        const recoveredSync = await alice.post(`/api/v1/events/${ev.id}/sync-splitwise`).expect(201);
+        expect(recoveredSync.body.data.created).toBe(true);
+        expect(recoveredSync.body.data.group.id).not.toBe(firstGroupId);
     });
 });

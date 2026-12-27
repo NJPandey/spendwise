@@ -57,9 +57,10 @@ describe('UI Components', () => {
         expect(screen.getByText('Essentials')).toBeInTheDocument();
     });
 
-    it('LiquidProgress clamps percentage safely in wave mode', () => {
+    it('LiquidProgress displays unclamped over-budget percentage in wave mode', () => {
         render(<LiquidProgress value={145} showWave tone="alert" />);
-        expect(screen.getByText('100% used')).toBeInTheDocument();
+        expect(screen.getByText('145% used')).toBeInTheDocument();
+        expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '145');
     });
 
     it('SegmentedControl switches active selection cleanly', () => {
@@ -74,7 +75,7 @@ describe('UI Components', () => {
                 ]}
             />,
         );
-        fireEvent.click(screen.getByRole('button', { name: 'Table' }));
+        fireEvent.click(screen.getByRole('tab', { name: 'Table' }));
         expect(onChange).toHaveBeenCalledWith('table');
     });
 

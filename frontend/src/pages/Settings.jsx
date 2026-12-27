@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Download, Upload, Trash2, Plus, FileSpreadsheet, ShieldCheck, LogOut, User, KeyRound, Laptop } from 'lucide-react';
+import { Download, Upload, Trash2, Plus, FileSpreadsheet, ShieldCheck, LogOut, User, KeyRound, Laptop, BookOpen, ExternalLink } from 'lucide-react';
 import Button from '../components/ui/Button';
 import Card from '../components/ui/Card';
 import Input from '../components/ui/Input';
@@ -63,7 +63,9 @@ const Settings = () => {
     const [exportFrom, setExportFrom] = useState('');
     const [exportTo, setExportTo] = useState('');
     const [exportingXlsx, setExportingXlsx] = useState(false);
-    const [profileName, setProfileName] = useState('');
+    const [profileNameDraft, setProfileNameDraft] = useState(null);
+    const profileName = profileNameDraft ?? user?.name ?? '';
+    const setProfileName = (val) => setProfileNameDraft(val);
     const [pwForm, setPwForm] = useState({ currentPassword: '', newPassword: '' });
     const [deletePw, setDeletePw] = useState('');
     const [sessions, setSessions] = useState([]);
@@ -112,7 +114,7 @@ const Settings = () => {
 
     const handleSaveProfile = async (e) => {
         e.preventDefault();
-        const nextName = (profileName || user?.name || '').trim();
+        const nextName = profileName.trim();
         if (nextName.length < 2) {
             notify('Name must be at least 2 characters', 'error');
             return;
@@ -121,7 +123,7 @@ const Settings = () => {
             setAccountBusy(true);
             const res = await api.auth.updateProfile({ name: nextName });
             setUser(res.data);
-            setProfileName('');
+            setProfileNameDraft(null);
             notify('Profile updated');
         } catch (err) {
             notify(err.message || 'Could not update profile', 'error');
@@ -398,7 +400,8 @@ const Settings = () => {
                                 <Input label="Email" value={user.email} disabled />
                                 <Input
                                     label="Full Name"
-                                    value={profileName || user.name}
+                                    autoComplete="name"
+                                    value={profileName}
                                     onChange={(e) => setProfileName(e.target.value)}
                                     required
                                 />
@@ -599,9 +602,11 @@ const Settings = () => {
                             />
                         </div>
                         <div className="sm:col-span-1">
-                            <label className="block text-xs font-medium text-t2 mb-1.5">Color</label>
+                            <label htmlFor="new-category-color" className="block text-xs font-medium text-t2 mb-1.5">Color</label>
                             <input
+                                id="new-category-color"
                                 type="color"
+                                aria-label="Category color"
                                 value={newCat.color}
                                 onChange={(e) => setNewCat((p) => ({ ...p, color: e.target.value }))}
                                 className="h-10 w-full rounded-xl bg-field border border-line p-1 cursor-pointer"
@@ -629,7 +634,7 @@ const Settings = () => {
                                             type="button"
                                             onClick={() => handleDeleteCategory(cat)}
                                             className="p-1 text-t3 hover:text-rose-500 cursor-pointer"
-                                            aria-label="Delete"
+                                            aria-label={`Delete category ${cat.label}`}
                                         >
                                             <Trash2 className="w-3.5 h-3.5" />
                                         </button>
@@ -720,7 +725,7 @@ const Settings = () => {
                                             type="button"
                                             onClick={() => handleDeleteRecurring(item)}
                                             className="p-1.5 text-t3 hover:text-rose-500 cursor-pointer"
-                                            aria-label="Delete"
+                                            aria-label={`Delete recurring bill ${item.title}`}
                                         >
                                             <Trash2 className="w-4 h-4" />
                                         </button>
@@ -820,11 +825,32 @@ const Settings = () => {
                             <p className="text-sm font-semibold text-t1">Export CSV</p>
                             <p className="text-xs text-t3">Ready for Google Sheets or legacy tools.</p>
                         </div>
-                        <a href={api.expenses.exportCsvUrl()} download>
-                            <Button pill size="sm" variant="outline">
-                                <Download className="w-3.5 h-3.5" />
-                                CSV
-                            </Button>
+                        <a
+                            href={api.expenses.exportCsvUrl()}
+                            download
+                            className="inline-flex items-center justify-center gap-1.5 h-8 px-3.5 rounded-full text-xs font-medium border border-line bg-field hover:bg-hover text-t1 transition-colors"
+                        >
+                            <Download className="w-3.5 h-3.5" />
+                            CSV
+                        </a>
+                    </div>
+
+                    <div className="px-5 py-4 flex items-center justify-between gap-4">
+                        <div>
+                            <p className="text-sm font-semibold text-t1 flex items-center gap-2">
+                                <BookOpen className="w-4 h-4 text-accent" />
+                                API Docs (Swagger UI)
+                            </p>
+                            <p className="text-xs text-t3">Interactive REST API reference and OpenAPI specification.</p>
+                        </div>
+                        <a
+                            href="/api/docs"
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center justify-center gap-1.5 h-8 px-3.5 rounded-full text-xs font-medium border border-line bg-field hover:bg-hover text-t1 transition-colors shrink-0"
+                        >
+                            Open Docs
+                            <ExternalLink className="w-3.5 h-3.5" />
                         </a>
                     </div>
 

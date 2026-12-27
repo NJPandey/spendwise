@@ -155,6 +155,7 @@ const MonthlyPlanner = () => {
     };
 
     const handleCopyPrevious = async () => {
+        if (dirty && !window.confirm('You have unsaved budget changes. Copy last month and discard your drafts?')) return;
         try {
             await api.plans.copyPrevious(monthKey);
             bumpData();
@@ -165,6 +166,7 @@ const MonthlyPlanner = () => {
     };
 
     const handleApplyRecurring = async () => {
+        if (dirty && !window.confirm('You have unsaved budget changes. Apply recurring bills and discard your drafts?')) return;
         try {
             const res = await api.plans.applyRecurring(monthKey);
             bumpData();
@@ -238,12 +240,36 @@ const MonthlyPlanner = () => {
         return plan.categoryBudgets.filter((b) => groupFilter === 'all' || b.group === groupFilter);
     }, [plan, groupFilter]);
 
+    const budgetBreakdown = useMemo(() => {
+        if (!plan) return { spendingActual: 0, spendingBudgeted: 0, savingsActual: 0, savingsBudgeted: 0 };
+        return plan.categoryBudgets.reduce(
+            (acc, b) => {
+                const draftVal = parseFloat(budgetDrafts[b.categoryId]);
+                const planned = Number.isFinite(draftVal) && draftVal > 0 ? draftVal : 0;
+                if (b.group === 'savings') {
+                    acc.savingsActual += Number(b.actual || 0);
+                    acc.savingsBudgeted += planned;
+                } else {
+                    acc.spendingActual += Number(b.actual || 0);
+                    acc.spendingBudgeted += planned;
+                }
+                return acc;
+            },
+            { spendingActual: 0, spendingBudgeted: 0, savingsActual: 0, savingsBudgeted: 0 },
+        );
+    }, [plan, budgetDrafts]);
+
     if (loading && !plan) {
         return <div className="py-24 text-center text-xs text-t3">Loading budgets...</div>;
     }
     if (!plan) return null;
 
-    const totalPct = liveBudgeted > 0 ? (plan.totals.actualAll / liveBudgeted) * 100 : 0;
+    const spendingPct = budgetBreakdown.spendingBudgeted > 0
+        ? (budgetBreakdown.spendingActual / budgetBreakdown.spendingBudgeted) * 100
+        : 0;
+    const savingsPct = budgetBreakdown.savingsBudgeted > 0
+        ? (budgetBreakdown.savingsActual / budgetBreakdown.savingsBudgeted) * 100
+        : 0;
     const pendingBills = plan.plannedItems.filter((i) => !i.completed).length;
     const activeGroupLabel = GROUP_PILLS.find((g) => g.value === groupFilter)?.label || 'All';
 
@@ -298,18 +324,37 @@ const MonthlyPlanner = () => {
                             }}
                         />
                     </div>
-                    <div className="md:col-span-5 space-y-1.5">
-                        <div className="flex justify-between text-xs">
-                            <span className="text-t2 font-medium">Overall Budget Fill</span>
-                            <span className="text-t1 font-semibold tabular-nums">
-                                {formatCurrency(plan.totals.actualAll)} / {formatCurrency(liveBudgeted)}
-                            </span>
+                    <div className="md:col-span-5 space-y-3">
+                        <div className="space-y-1.5">
+                            <div className="flex justify-between text-xs gap-2">
+                                <span className="text-t2 font-medium">Spending Budget</span>
+                                <span className="text-t1 font-semibold tabular-nums">
+                                    {formatCurrency(budgetBreakdown.spendingActual)} / {formatCurrency(budgetBreakdown.spendingBudgeted)}
+                                </span>
+                            </div>
+                            <LiquidProgress
+                                value={spendingPct}
+                                tone={spendingPct > 100 ? 'alert' : spendingPct >= 80 ? 'caution' : 'brand'}
+                                aria-label="Spending budget used"
+                                showWave
+                            />
                         </div>
-                        <LiquidProgress
-                            value={totalPct}
-                            tone={totalPct > 100 ? 'alert' : totalPct >= 80 ? 'caution' : 'brand'}
-                            showWave
-                        />
+                        {(budgetBreakdown.savingsBudgeted > 0 || budgetBreakdown.savingsActual > 0) && (
+                            <div className="space-y-1">
+                                <div className="flex justify-between text-[11px] gap-2">
+                                    <span className="text-t2 font-medium">Savings & SIP Target</span>
+                                    <span className="text-emerald-500 font-semibold tabular-nums">
+                                        {formatCurrency(budgetBreakdown.savingsActual)} / {formatCurrency(budgetBreakdown.savingsBudgeted)}
+                                    </span>
+                                </div>
+                                <LiquidProgress
+                                    value={savingsPct}
+                                    tone="positive"
+                                    height="h-2"
+                                    aria-label="Savings target progress"
+                                />
+                            </div>
+                        )}
                     </div>
                     <div className="md:col-span-4 flex flex-col sm:flex-row md:flex-col items-start sm:items-center md:items-end justify-between gap-2">
                         <div className="md:text-right">
@@ -636,7 +681,7 @@ const MonthlyPlanner = () => {
                                             type="button"
                                             onClick={() => handleDeleteBill(item.id)}
                                             className="p-1.5 rounded-lg text-t3 hover:text-rose-500 hover:bg-rose-500/10 cursor-pointer"
-                                            aria-label="Delete"
+                                            aria-label={`Delete bill ${item.title}`}
                                         >
                                             <Trash2 className="w-4 h-4" />
                                         </button>

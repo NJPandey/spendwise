@@ -34,6 +34,71 @@ const buildShareUrl = (token) => {
     return isHash ? `${base}#/shared/${token}` : `${window.location.origin}/shared/${token}`;
 };
 
+const openCleanPrintWindow = ({ title, subtitle, excelRows }) => {
+    const win = window.open('', '_blank', 'width=900,height=700');
+    if (!win) return false;
+    const doc = win.document;
+    doc.title = title || 'SpendWise Report';
+
+    const style = doc.createElement('style');
+    style.textContent = `
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #0f172a; margin: 32px; }
+        h1 { font-size: 22px; margin: 0 0 4px; }
+        p.sub { color: #475569; font-size: 13px; margin: 0 0 20px; }
+        table { width: 100%; border-collapse: collapse; font-size: 12px; }
+        th, td { border-bottom: 1px solid #e2e8f0; text-align: left; padding: 8px 10px; }
+        th { background: #f1f5f9; font-weight: 600; }
+        @media print { body { margin: 16px; } }
+    `;
+    doc.head.appendChild(style);
+
+    const h1 = doc.createElement('h1');
+    h1.textContent = title || 'SpendWise Report';
+    doc.body.appendChild(h1);
+
+    if (subtitle) {
+        const p = doc.createElement('p');
+        p.className = 'sub';
+        p.textContent = subtitle;
+        doc.body.appendChild(p);
+    }
+
+    if (Array.isArray(excelRows) && excelRows.length > 0) {
+        const keys = Object.keys(excelRows[0]);
+        const table = doc.createElement('table');
+        const thead = doc.createElement('thead');
+        const headerRow = doc.createElement('tr');
+        for (const key of keys) {
+            const th = doc.createElement('th');
+            th.textContent = key;
+            headerRow.appendChild(th);
+        }
+        thead.appendChild(headerRow);
+        table.appendChild(thead);
+
+        const tbody = doc.createElement('tbody');
+        for (const row of excelRows) {
+            const tr = doc.createElement('tr');
+            for (const key of keys) {
+                const td = doc.createElement('td');
+                td.textContent = row[key] == null ? '' : String(row[key]);
+                tr.appendChild(td);
+            }
+            tbody.appendChild(tr);
+        }
+        table.appendChild(tbody);
+        doc.body.appendChild(table);
+    } else {
+        const p = doc.createElement('p');
+        p.textContent = 'Generate a shareable link first to print the full formatted report view.';
+        doc.body.appendChild(p);
+    }
+
+    win.focus();
+    setTimeout(() => win.print(), 150);
+    return true;
+};
+
 const ShareReportModal = ({
     open,
     onClose,
@@ -50,6 +115,7 @@ const ShareReportModal = ({
     const [created, setCreated] = useState(null);
     const [copied, setCopied] = useState(false);
     const [existing, setExisting] = useState([]);
+    const [confirmRevokeToken, setConfirmRevokeToken] = useState(null);
 
     useEffect(() => {
         if (!open) return;
@@ -117,6 +183,7 @@ const ShareReportModal = ({
             await api.reports.revoke(token);
             setExisting((prev) => prev.filter((r) => r.token !== token));
             if (created?.token === token) setCreated(null);
+            setConfirmRevokeToken(null);
             notify('Share link revoked', 'success');
         } catch (err) {
             notify(err.message || 'Could not revoke link', 'error');
@@ -140,6 +207,18 @@ const ShareReportModal = ({
         }
     };
 
+    const handlePrint = () => {
+        if (shareUrl) {
+            window.open(shareUrl, '_blank', 'noopener,noreferrer');
+            notify('Opened clean report view — use Ctrl/Cmd+P to print or save as PDF.', 'info');
+            return;
+        }
+        const ok = openCleanPrintWindow({ title, subtitle, excelRows });
+        if (!ok) {
+            notify('Pop-up blocked — allow pop-ups or generate a share link to print.', 'error');
+        }
+    };
+
     return createPortal(
         <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
             <div
@@ -151,7 +230,7 @@ const ShareReportModal = ({
                 <div className="flex items-center justify-between px-6 py-4 border-b border-line">
                     <div className="flex items-center gap-2.5">
                         <div className="w-9 h-9 rounded-2xl bg-teal-500/15 flex items-center justify-center">
-                            <Share2 className="w-4.5 h-4.5 text-teal-500" />
+                            <Share2 className="w-4.5 h-4.5 text-accent" />
                         </div>
                         <div>
                             <h3 className="text-base font-bold text-t1 font-display">Share Report</h3>
@@ -181,7 +260,7 @@ const ShareReportModal = ({
                                             onClick={() => setExpiresInDays(opt.value)}
                                             className={`px-3 py-2 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
                                                 expiresInDays === opt.value
-                                                    ? 'bg-teal-500/15 border-teal-500/40 text-teal-500'
+                                                    ? 'bg-teal-500/15 border-teal-500/40 text-accent'
                                                     : 'bg-field border-line text-t2 hover:text-t1'
                                             }`}
                                         >
@@ -204,6 +283,7 @@ const ShareReportModal = ({
                                 <input
                                     type="text"
                                     readOnly
+                                    aria-label="Shareable report URL"
                                     value={shareUrl}
                                     className="flex-1 bg-transparent text-xs text-t1 font-mono focus:outline-none min-w-0"
                                 />
@@ -235,7 +315,7 @@ const ShareReportModal = ({
                                     rel="noreferrer"
                                     className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-line bg-field hover:bg-hover text-xs font-medium text-t1 col-span-2 sm:col-span-1"
                                 >
-                                    <ExternalLink className="w-3.5 h-3.5 text-teal-500" />
+                                    <ExternalLink className="w-3.5 h-3.5 text-accent" />
                                     Preview
                                 </a>
                             </div>
@@ -249,9 +329,9 @@ const ShareReportModal = ({
                                 Download Excel
                             </Button>
                         )}
-                        <Button pill variant="outline" size="sm" onClick={() => window.print()}>
+                        <Button pill variant="outline" size="sm" onClick={handlePrint}>
                             <Printer className="w-3.5 h-3.5" />
-                            Print / PDF
+                            {shareUrl ? 'Open Printable View' : 'Print / PDF'}
                         </Button>
                     </div>
 
@@ -265,22 +345,55 @@ const ShareReportModal = ({
                                         <p className="text-[11px] text-t3">{r.viewsCount || 0} views{r.expiresAt ? ` · Expires ${r.expiresAt.slice(0, 10)}` : ' · Never expires'}</p>
                                     </div>
                                     <div className="flex items-center gap-1 shrink-0">
-                                        <button
-                                            type="button"
-                                            onClick={() => handleCopy(buildShareUrl(r.token))}
-                                            className="h-7 w-7 rounded-lg hover:bg-hover flex items-center justify-center text-t3 hover:text-t1 cursor-pointer"
-                                            title="Copy link"
-                                        >
-                                            <Copy className="w-3.5 h-3.5" />
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={() => handleRevoke(r.token)}
-                                            className="h-7 w-7 rounded-lg hover:bg-rose-500/15 flex items-center justify-center text-t3 hover:text-rose-500 cursor-pointer"
-                                            title="Revoke link"
-                                        >
-                                            <Trash2 className="w-3.5 h-3.5" />
-                                        </button>
+                                        {confirmRevokeToken === r.token ? (
+                                            <>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleRevoke(r.token)}
+                                                    className="px-2 py-1 rounded-lg bg-rose-500 text-white text-[11px] font-semibold cursor-pointer"
+                                                >
+                                                    Revoke
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setConfirmRevokeToken(null)}
+                                                    className="px-2 py-1 rounded-lg bg-hover text-t2 text-[11px] font-medium cursor-pointer"
+                                                >
+                                                    Cancel
+                                                </button>
+                                            </>
+                                        ) : (
+                                            <>
+                                                <a
+                                                    href={buildShareUrl(r.token)}
+                                                    target="_blank"
+                                                    rel="noreferrer"
+                                                    className="h-7 w-7 rounded-lg hover:bg-hover flex items-center justify-center text-t3 hover:text-t1"
+                                                    aria-label={`Open ${r.title}`}
+                                                    title="Open link"
+                                                >
+                                                    <ExternalLink className="w-3.5 h-3.5" />
+                                                </a>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleCopy(buildShareUrl(r.token))}
+                                                    className="h-7 w-7 rounded-lg hover:bg-hover flex items-center justify-center text-t3 hover:text-t1 cursor-pointer"
+                                                    aria-label={`Copy link for ${r.title}`}
+                                                    title="Copy link"
+                                                >
+                                                    <Copy className="w-3.5 h-3.5" />
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setConfirmRevokeToken(r.token)}
+                                                    className="h-7 w-7 rounded-lg hover:bg-rose-500/15 flex items-center justify-center text-t3 hover:text-rose-500 cursor-pointer"
+                                                    aria-label={`Revoke link for ${r.title}`}
+                                                    title="Revoke link"
+                                                >
+                                                    <Trash2 className="w-3.5 h-3.5" />
+                                                </button>
+                                            </>
+                                        )}
                                     </div>
                                 </div>
                             ))}

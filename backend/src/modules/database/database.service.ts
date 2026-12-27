@@ -17,6 +17,8 @@ export const DATABASE_CONFIG_TOKEN = Symbol('DATABASE_CONFIG_TOKEN');
  */
 @Injectable()
 export class DatabaseService {
+    private cachedDdlLengthBytes: number | null = null;
+
     constructor(
         @Inject(DATABASE_CONFIG_TOKEN) private readonly config: AppConfig | null,
         @Inject(DATABASE_CLIENT_TOKEN) private readonly client: DbClient | null,
@@ -83,10 +85,13 @@ export class DatabaseService {
     }
 
     getSchemaMetadata() {
+        if (this.cachedDdlLengthBytes === null) {
+            this.cachedDdlLengthBytes = loadTursoSchemaSql().length;
+        }
         return {
             tables: SPENDWISE_SCHEMA_TABLES,
             tableCount: SPENDWISE_SCHEMA_TABLES.length,
-            ddlLengthBytes: loadTursoSchemaSql().length,
+            ddlLengthBytes: this.cachedDdlLengthBytes,
             dialect: 'libsql / sqlite',
         };
     }

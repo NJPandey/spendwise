@@ -32,28 +32,43 @@ const fmtMoney = (n, currency = 'INR') =>
 const makeLocalId = () =>
     globalThis.crypto?.randomUUID ? crypto.randomUUID() : `li_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
+const sanitizeTel = (phone) => String(phone || '').replace(/[^\d+\-() ]/g, '').trim();
+const sanitizeMailto = (email) => {
+    const trimmed = String(email || '').trim();
+    if (!/^[^\s@?]+@[^\s@?]+\.[^\s@?]+$/.test(trimmed)) return '';
+    return encodeURIComponent(trimmed);
+};
+
+const toDraft = (item) => ({
+    title: item.title || '',
+    category: item.category || '',
+    plannedAmount: String(item.plannedAmount ?? 0),
+    actualAmount: String(item.actualAmount ?? 0),
+    advanceAmount: String(item.advanceAmount ?? 0),
+    advancePaidDate: item.advancePaidDate || '',
+    advanceMode: item.advanceMode || 'upi',
+    dueDate: item.dueDate || '',
+    vendorName: item.vendorName || '',
+    vendorPhone: item.vendorPhone || '',
+    vendorEmail: item.vendorEmail || '',
+    vendorAddress: item.vendorAddress || '',
+    status: item.status || 'planned',
+    assignedTo: item.assignedTo || '',
+    notes: item.notes || '',
+    lineItems: Array.isArray(item.lineItems) ? item.lineItems.map((l) => ({ ...l })) : [],
+});
+
 const BudgetItemCard = ({ item, currency = 'INR', defaultOpen = false, onSave, onDelete }) => {
     const [open, setOpen] = useState(defaultOpen);
     const [saving, setSaving] = useState(false);
-    const [draft, setDraft] = useState(() => ({
-        title: item.title || '',
-        category: item.category || '',
-        plannedAmount: String(item.plannedAmount ?? 0),
-        actualAmount: String(item.actualAmount ?? 0),
-        advanceAmount: String(item.advanceAmount ?? 0),
-        advancePaidDate: item.advancePaidDate || '',
-        advanceMode: item.advanceMode || 'upi',
-        dueDate: item.dueDate || '',
-        vendorName: item.vendorName || '',
-        vendorPhone: item.vendorPhone || '',
-        vendorEmail: item.vendorEmail || '',
-        vendorAddress: item.vendorAddress || '',
-        status: item.status || 'planned',
-        assignedTo: item.assignedTo || '',
-        notes: item.notes || '',
-        lineItems: Array.isArray(item.lineItems) ? item.lineItems.map((l) => ({ ...l })) : [],
-    }));
+    const [syncedItem, setSyncedItem] = useState(item);
+    const [draft, setDraft] = useState(() => toDraft(item));
     const [newLine, setNewLine] = useState({ name: '', qty: '1', unitPrice: '', notes: '' });
+
+    if (item !== syncedItem) {
+        setSyncedItem(item);
+        setDraft(toDraft(item));
+    }
 
     const plannedNum = Number(draft.plannedAmount) || 0;
     const actualNum = Number(draft.actualAmount) || 0;
@@ -332,13 +347,13 @@ const BudgetItemCard = ({ item, currency = 'INR', defaultOpen = false, onSave, o
                                 <Store className="w-3.5 h-3.5" /> Vendor Contact & Notes
                             </h4>
                             <div className="flex items-center gap-2 text-[11px]">
-                                {draft.vendorPhone && (
-                                    <a href={`tel:${draft.vendorPhone}`} className="inline-flex items-center gap-1 text-emerald-500 hover:underline font-medium">
+                                {sanitizeTel(draft.vendorPhone) && (
+                                    <a href={`tel:${sanitizeTel(draft.vendorPhone)}`} className="inline-flex items-center gap-1 text-emerald-500 hover:underline font-medium">
                                         <Phone className="w-3 h-3" /> Call
                                     </a>
                                 )}
-                                {draft.vendorEmail && (
-                                    <a href={`mailto:${draft.vendorEmail}`} className="inline-flex items-center gap-1 text-blue-500 hover:underline font-medium">
+                                {sanitizeMailto(draft.vendorEmail) && (
+                                    <a href={`mailto:${sanitizeMailto(draft.vendorEmail)}`} className="inline-flex items-center gap-1 text-blue-500 hover:underline font-medium">
                                         <Mail className="w-3 h-3" /> Email
                                     </a>
                                 )}
@@ -462,6 +477,13 @@ const BudgetItemCard = ({ item, currency = 'INR', defaultOpen = false, onSave, o
                                 placeholder="Add sub-item (e.g., Stage Flowers)"
                                 value={newLine.name}
                                 onChange={(e) => setNewLine({ ...newLine, name: e.target.value })}
+                                onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                        e.preventDefault();
+                                        handleAddLine();
+                                    }
+                                }}
+                                aria-label="New sub-item name"
                                 className="col-span-5 px-2.5 py-1.5 rounded-lg bg-[var(--surface-solid)] border border-line text-xs text-t1"
                             />
                             <input
@@ -471,6 +493,7 @@ const BudgetItemCard = ({ item, currency = 'INR', defaultOpen = false, onSave, o
                                 placeholder="Qty"
                                 value={newLine.qty}
                                 onChange={(e) => setNewLine({ ...newLine, qty: e.target.value })}
+                                aria-label="New sub-item quantity"
                                 className="col-span-2 px-2 py-1.5 rounded-lg bg-[var(--surface-solid)] border border-line text-xs text-t1 text-right"
                             />
                             <input
@@ -479,15 +502,25 @@ const BudgetItemCard = ({ item, currency = 'INR', defaultOpen = false, onSave, o
                                 placeholder="Price"
                                 value={newLine.unitPrice}
                                 onChange={(e) => setNewLine({ ...newLine, unitPrice: e.target.value })}
-                                className="col-span-3 px-2 py-1.5 rounded-lg bg-[var(--surface-solid)] border border-line text-xs text-t1 text-right"
+                                onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                        e.preventDefault();
+                                        handleAddLine();
+                                    }
+                                }}
+                                aria-label="New sub-item unit price"
+                                className="col-span-2 px-2 py-1.5 rounded-lg bg-[var(--surface-solid)] border border-line text-xs text-t1 text-right"
                             />
+                            <span className="col-span-2 text-right text-xs font-medium text-t3 tabular-nums truncate">
+                                {fmtMoney((Number(newLine.qty) || 1) * (Number(newLine.unitPrice) || 0), currency)}
+                            </span>
                             <button
                                 type="button"
                                 onClick={handleAddLine}
                                 aria-label="Add breakdown item"
-                                className="col-span-2 h-8 rounded-lg bg-teal-500/15 hover:bg-teal-500/25 text-teal-500 text-xs font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
+                                className="col-span-1 h-8 rounded-lg bg-teal-500/15 hover:bg-teal-500/25 text-accent text-xs font-semibold inline-flex items-center justify-center cursor-pointer"
                             >
-                                <Plus className="w-3.5 h-3.5" /> Add
+                                <Plus className="w-3.5 h-3.5" />
                             </button>
                         </div>
                     </div>
