@@ -3,6 +3,9 @@ import { NestFactory } from '@nestjs/core';
 import { ExpressAdapter } from '@nestjs/platform-express';
 import { loadConfig } from './config/env.js';
 import { createDatabase } from './db/connection.js';
+import { SqliteDriver } from './db/drivers/sqlite.driver.js';
+import { TursoHttpDriver } from './db/drivers/turso.driver.js';
+import type { DbClient } from './db/database.interface.js';
 import { createApp } from './app.js';
 import { createAppModule } from './app.module.js';
 import { logger } from './shared/logger.js';
@@ -15,6 +18,16 @@ async function bootstrap() {
     const collabDb = createDatabase(config.collabDbPath);
     const collabDemoDb = createDatabase(config.collabDemoDbPath);
 
+    let dbClient: DbClient;
+    if (config.database.driver === 'turso' && config.database.tursoUrl && config.database.tursoAuthToken) {
+        dbClient = new TursoHttpDriver({
+            url: config.database.tursoUrl,
+            authToken: config.database.tursoAuthToken,
+        });
+    } else {
+        dbClient = new SqliteDriver(db, false);
+    }
+
     const { app: expressApp, closeUserWorkspaces } = createApp(db, config, demoDb, {
         authDb,
         collabDb,
@@ -25,6 +38,7 @@ async function bootstrap() {
     const moduleClass = createAppModule({
         config,
         dbs: [db, demoDb, authDb, collabDb, collabDemoDb],
+        dbClient,
         closeUserWorkspaces,
     });
 
@@ -38,6 +52,7 @@ async function bootstrap() {
         port: config.port,
         env: config.env,
         framework: 'NestJS',
+        dbDriver: config.database.driver,
         dbPath: config.dbPath,
         demoDbPath: config.demoDbPath,
         authDbPath: config.authDbPath,

@@ -1,4 +1,5 @@
 import path from 'node:path';
+import type { DatabaseConnectionConfig, DbDriverName } from '../db/database.interface.js';
 
 export interface AppConfig {
     env: 'development' | 'production' | 'test';
@@ -9,6 +10,7 @@ export interface AppConfig {
     collabDbPath: string;
     collabDemoDbPath: string;
     usersDbDir: string;
+    database: DatabaseConnectionConfig;
     corsOrigin: string | string[];
     trustProxy: boolean;
     jsonBodyLimit: string;
@@ -18,6 +20,13 @@ const parseEnv = (): AppConfig['env'] => {
     const raw = process.env.NODE_ENV;
     if (raw === 'production' || raw === 'test') return raw;
     return 'development';
+};
+
+const parseDriver = (): DbDriverName => {
+    const raw = (process.env.DB_DRIVER ?? 'sqlite').toLowerCase().trim();
+    if (raw === 'turso' || raw === 'libsql') return 'turso';
+    if (raw === 'postgres' || raw === 'postgresql' || raw === 'neon' || raw === 'supabase') return 'postgres';
+    return 'sqlite';
 };
 
 export function loadConfig(): AppConfig {
@@ -54,6 +63,15 @@ export function loadConfig(): AppConfig {
         ? rawOrigin.split(',').map((s) => s.trim()).filter(Boolean)
         : rawOrigin;
 
+    const database: DatabaseConnectionConfig = {
+        driver: parseDriver(),
+        sqlitePath: dbPath,
+        tursoUrl: process.env.TURSO_DATABASE_URL,
+        tursoAuthToken: process.env.TURSO_AUTH_TOKEN,
+        tursoReadOnlyToken: process.env.TURSO_AUTH_TOKEN_RO,
+        postgresUrl: process.env.DATABASE_URL,
+    };
+
     return {
         env,
         port,
@@ -63,6 +81,7 @@ export function loadConfig(): AppConfig {
         collabDbPath,
         collabDemoDbPath,
         usersDbDir,
+        database,
         corsOrigin,
         trustProxy: process.env.TRUST_PROXY === 'true',
         jsonBodyLimit: process.env.JSON_BODY_LIMIT ?? '5mb',
