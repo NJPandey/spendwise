@@ -35,4 +35,14 @@ describe('NestJS AppModule', () => {
         expect(res.body.data.framework).toBe('NestJS');
         expect(res.body.data.service).toBe('spendwise-backend');
     });
+
+    it('exports a valid OpenAPI 3.1 spec covering all core modules', async () => {
+        const { OPENAPI_SPEC, renderSwaggerUiHtml } = await import('../src/docs/openapi.js');
+        expect(OPENAPI_SPEC.openapi).toBe('3.1.0');
+        expect(Object.keys(OPENAPI_SPEC.paths).length).toBeGreaterThanOrEqual(40);
+        expect(OPENAPI_SPEC.paths['/api/v1/expenses']).toBeDefined();
+        expect(OPENAPI_SPEC.paths['/api/v1/forecasts']).toBeDefined();
+        expect(OPENAPI_SPEC.paths['/api/v1/events/{id}/budget/{itemId}']).toBeDefined();
+        expect(renderSwaggerUiHtml()).toContain('SwaggerUIBundle');
+    });
 });

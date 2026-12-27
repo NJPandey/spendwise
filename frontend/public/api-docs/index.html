@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="icon" type="image/svg+xml" href="../favicon.svg" />
+  <title>SpendWise API Dashboard — Swagger UI</title>
+  <link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5.20.1/swagger-ui.css" />
+  <style>
+    body { margin: 0; background: #f8fafc; font-family: system-ui, sans-serif; }
+    .sw-header { background: #0f172a; color: #f8fafc; padding: 12px 24px; display: flex; align-items: center; justify-content: space-between; font-size: 13px; }
+    .sw-header a { color: #2dd4bf; text-decoration: none; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <div class="sw-header">
+    <span><strong>SpendWise OpenAPI 3.1 Dashboard</strong> · Full REST API Reference</span>
+    <a href="../">← Back to SpendWise App</a>
+  </div>
+  <div id="swagger-ui"></div>
+  <script src="https://unpkg.com/swagger-ui-dist@5.20.1/swagger-ui-bundle.js"></script>
+  <script>
+    window.ui = SwaggerUIBundle({
+      url: '../openapi.json',
+      dom_id: '#swagger-ui',
+      deepLinking: true,
+      presets: [SwaggerUIBundle.presets.apis],
+      layout: 'BaseLayout',
+      tryItOutEnabled: false,
+    });
+  </script>
+</body>
+</html>
